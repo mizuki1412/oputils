@@ -10,6 +10,7 @@ func WasterCmd() *cobra.Command {
 		Use: "waster",
 		Run: func(cmd *cobra.Command, args []string) {
 			mod_waster.Run()
+			select {}
 		},
 	}
 	wasterCMD.Flags().Int("cpu", 0, "设定要增加的cpu%")

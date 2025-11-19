@@ -1,20 +1,22 @@
 #! /bin/sh
 
 SERVICE_NAME=waster
+SERVICE=/mnt/www/waster
 
 #启动方法 
 start(){
-  count=`ps -ef |grep -e "/root/waster" |grep -v "grep" |wc -l`
+  count=`ps -ef |grep -e "$SERVICE" |grep -v "grep" |wc -l`
   if [ $count -eq 0 ];then
     echo "Starting $SERVICE_NAME ..."
-    /root/waster waster --mem=5 &
+    # 这里mem计算mb，一般超过45%就行，top中带小数点的值就是mb
+    $SERVICE waster --cpu=23 --mem=2550 &
   fi
   echo "$SERVICE_NAME started ..."
 }
 
 #停止方法    
 stop(){    
-  ps -ef |grep -e "/root/waster" |grep -v "grep" |awk '{print $2}'|xargs kill -9
+  ps -ef |grep -e "$SERVICE" |grep -v "grep" |awk '{print $2}'|xargs kill -9
 }
 
 # 检查是否运行中

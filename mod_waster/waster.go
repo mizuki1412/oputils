@@ -80,11 +80,10 @@ var memoryHog []byte
 
 func allocateMemory(amount uint64) {
 	// Allocate new memory and keep it referenced
-	newMemory := make([]byte, amount)
-	for i := range newMemory {
-		newMemory[i] = byte(i % 256)
+	memoryHog = make([]byte, amount)
+	for i := range memoryHog {
+		memoryHog[i] = byte(i % 256)
 	}
-	memoryHog = append(memoryHog, newMemory...)
 }
 
 func freeMemory() {

@@ -5,16 +5,17 @@ go 1.23.0
 toolchain go1.24.3
 
 require (
-	github.com/mizuki1412/go-core-kit/v2 v2.1.0
+	github.com/mizuki1412/go-core-kit/v2 v2.1.3
 	github.com/spf13/cobra v1.9.1
 	github.com/xuri/excelize/v2 v2.9.1
 )
 
 require (
-	github.com/bytedance/sonic v1.13.2 // indirect
-	github.com/bytedance/sonic/loader v0.2.4 // indirect
+	github.com/bytedance/gopkg v0.1.3 // indirect
+	github.com/bytedance/sonic v1.14.2 // indirect
+	github.com/bytedance/sonic/loader v0.4.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/cloudwego/base64x v0.1.5 // indirect
+	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/dgraph-io/ristretto v0.2.0 // indirect
 	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
@@ -54,7 +55,7 @@ require (
 	google.golang.org/protobuf v1.34.1 // indirect
 )
 
-replace github.com/mizuki1412/go-core-kit/v2 => /Users/ycj/go/src/mizuki/framework/core-kit
+//replace github.com/mizuki1412/go-core-kit/v2 => /Users/ycj/go/src/mizuki/framework/core-kit
 
 require (
 	github.com/fsnotify/fsnotify v1.8.0 // indirect
