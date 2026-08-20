@@ -14,5 +14,7 @@ func main() {
 		},
 	})
 	cli.AddChildCMD(cmd.WasterCmd())
+	cli.AddChildCMD(cmd.UploadServerCmd())
+	cli.AddChildCMD(cmd.UploadClientCmd())
 	cli.Execute()
 }

@@ -1,4 +1,4 @@
-BINARY=waster
+BINARY=oputils
 VERSION=1.0.0
 DATE=`date +%FT%T%z`
 .PHONY: build deploy upgrade

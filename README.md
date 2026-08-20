@@ -25,6 +25,30 @@ run `./waster -h` for help
 ./waster --mem=2 --spath=/demo/test.bin --ssize=20
 ```
 
-# cmd: influx
+# cmd: upload-server
 
-执行influx命令和导出结果
+启动文件接收服务（gin），提供 `POST /upload` 接口，接收任意文件，以multipart表单的 `file` 字段上传（curl 也可直接使用）。服务端流式落盘：数据从网络直接写入目标文件，单次写盘、无临时文件，支持超大文件（如几十GB）。
+
+```shell
+## 存放目录为 /data/uploads（不存在会自动创建），监听 18080
+./waster upload-server --path /data/uploads --port 18080
+
+## curl 直接上传
+curl -X POST http://127.0.0.1:18080/upload -F "file=@demo.sql"
+```
+
+同名文件会被覆盖（scp 语义）；文件名会做安全处理，只保留文件名本身，防路径穿越。
+
+# cmd: upload-client
+
+命令行上传文件，支持通配符（可多个），目标为 nginx 或 upload-server 的地址。流式传输，大文件不占内存。
+
+```shell
+## 上传当前目录所有 .sql 到 nginx，nginx 转发给 upload-server
+./waster upload-client './*.sql' --url http://192.168.1.10:8080/upload
+
+## 多个通配符一起传
+./waster upload-client './a/*.sql' './b/*.csv' --url http://192.168.1.10:8080/upload
+```
+
+经 nginx 转发时，nginx 需要配置 `client_max_body_size`（默认 1MB，大文件会 413），建议同时开启 `proxy_request_buffering off`，参考 `mod_uploader/nginx_upload.conf`。
