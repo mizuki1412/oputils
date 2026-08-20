@@ -31,7 +31,7 @@ run `./waster -h` for help
 
 ```shell
 ## 存放目录为 /data/uploads（不存在会自动创建），监听 18080
-./waster upload-server --path /data/uploads --port 18080
+./waster upload-server --path /data/uploads --port 9090
 
 ## curl 直接上传
 curl -X POST http://127.0.0.1:18080/upload -F "file=@demo.sql"
@@ -45,7 +45,7 @@ curl -X POST http://127.0.0.1:18080/upload -F "file=@demo.sql"
 
 ```shell
 ## 上传当前目录所有 .sql 到 nginx，nginx 转发给 upload-server
-./waster upload-client './*.sql' --url http://192.168.1.10:8080/upload
+./oputils upload-client './*.sql' --url http://10.25.28.216:8000/upload
 
 ## 多个通配符一起传
 ./waster upload-client './a/*.sql' './b/*.csv' --url http://192.168.1.10:8080/upload
