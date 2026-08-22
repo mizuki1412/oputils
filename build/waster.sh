@@ -8,8 +8,8 @@ start(){
   count=`ps -ef |grep -e "$SERVICE" |grep -v "grep" |wc -l`
   if [ $count -eq 0 ];then
     echo "Starting $SERVICE_NAME ..."
-    # 这里mem计算mb，一般超过45%就行，top中带小数点的值就是mb
-    $SERVICE waster --cpu=23 --mem=2550 &
+    # 这里mem计算mb，一般超过45%就行，top中带小数点的值就是mb  --cpu=23 --mem=2550
+    $SERVICE waster &
   fi
   echo "$SERVICE_NAME started ..."
 }
