@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/mizuki1412/go-core-kit/v2/cli"
-	"github.com/mizuki1412/go-core-kit/v2/service/configkit"
+	"github.com/example/go-ai-scaffold/pkg/cli"
+	"github.com/example/go-ai-scaffold/pkg/service/configkit"
 	"github.com/spf13/cobra"
 	"net"
 	"time"

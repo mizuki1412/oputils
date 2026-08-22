@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/mizuki1412/go-core-kit/v2/cli"
+	"github.com/example/go-ai-scaffold/pkg/cli"
 	"github.com/spf13/cobra"
 	"oputils/cmd"
 )

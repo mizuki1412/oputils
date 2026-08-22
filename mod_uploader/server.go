@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/example/go-ai-scaffold/pkg/service/configkit"
+	"github.com/example/go-ai-scaffold/pkg/service/logkit"
 	"github.com/gin-gonic/gin"
-	"github.com/mizuki1412/go-core-kit/v2/service/configkit"
-	"github.com/mizuki1412/go-core-kit/v2/service/logkit"
 )
 
 // RunServer 启动文件接收服务：提供一个 POST /upload 接口，接收任意文件

@@ -1,10 +1,10 @@
 package cmd
 
 import (
-	"github.com/mizuki1412/go-core-kit/v2/cli"
-	"github.com/mizuki1412/go-core-kit/v2/library/filekit"
-	"github.com/mizuki1412/go-core-kit/v2/library/jsonkit"
-	"github.com/mizuki1412/go-core-kit/v2/service/excelkit"
+	"github.com/example/go-ai-scaffold/pkg/cli"
+	"github.com/example/go-ai-scaffold/pkg/library/filekit"
+	"github.com/example/go-ai-scaffold/pkg/library/jsonkit"
+	"github.com/example/go-ai-scaffold/pkg/service/excelkit"
 	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"

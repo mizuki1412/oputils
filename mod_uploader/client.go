@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mizuki1412/go-core-kit/v2/service/configkit"
+	"github.com/example/go-ai-scaffold/pkg/service/configkit"
 )
 
 // RunClient 上传文件：args 为一个或多个通配符路径，如 './*.sql'
