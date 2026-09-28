@@ -2,12 +2,12 @@ package mod_api
 
 import (
 	"fmt"
-	"github.com/example/go-ai-scaffold/pkg/class/exception"
-	"github.com/example/go-ai-scaffold/pkg/library/filekit"
-	"github.com/example/go-ai-scaffold/pkg/library/httpkit"
-	"github.com/example/go-ai-scaffold/pkg/library/jsonkit"
-	"github.com/example/go-ai-scaffold/pkg/service/configkit"
-	"github.com/example/go-ai-scaffold/pkg/service/logkit"
+	"github.com/example/go-frame/pkg/class/exception"
+	"github.com/example/go-frame/pkg/library/filekit"
+	"github.com/example/go-frame/pkg/library/httpkit"
+	"github.com/example/go-frame/pkg/library/jsonkit"
+	"github.com/example/go-frame/pkg/service/configkit"
+	"github.com/example/go-frame/pkg/service/logkit"
 
 	"github.com/spf13/cast"
 	"time"

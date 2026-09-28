@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"github.com/example/go-ai-scaffold/pkg/cli"
+	"github.com/example/go-frame/pkg/cli"
 	"github.com/spf13/cobra"
 	"oputils/mod_api"
 )

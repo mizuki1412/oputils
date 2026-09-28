@@ -7,10 +7,10 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/example/go-ai-scaffold/pkg/class"
-	"github.com/example/go-ai-scaffold/pkg/library/c"
-	"github.com/example/go-ai-scaffold/pkg/library/filekit"
-	"github.com/example/go-ai-scaffold/pkg/service/configkit"
+	"github.com/example/go-frame/pkg/class"
+	"github.com/example/go-frame/pkg/library/c"
+	"github.com/example/go-frame/pkg/library/filekit"
+	"github.com/example/go-frame/pkg/service/configkit"
 	"github.com/shirou/gopsutil/cpu"
 	"github.com/shirou/gopsutil/mem"
 )

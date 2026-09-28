@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/example/go-ai-scaffold/pkg/service/configkit"
-	"github.com/example/go-ai-scaffold/pkg/service/logkit"
+	"github.com/example/go-frame/pkg/service/configkit"
+	"github.com/example/go-frame/pkg/service/logkit"
 	"github.com/gin-gonic/gin"
 )
 
