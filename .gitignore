@@ -20,3 +20,6 @@ vendor/
 .idea
 .DS_Store
 dir
+
+go.work
+go.work.sum
