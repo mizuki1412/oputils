@@ -45,6 +45,17 @@ run `./waster -h` for help
 ./oputils code-line -p ./cmd
 ```
 
+# cmd: xc-check
+
+在 linux 服务器上汇总监听端口：执行 `netstat -lntpu`，按程序归类 pid、监听端口，并通过 `/proc/<pid>/exe`、`/proc/<pid>/cwd` 列出执行文件与工作目录（等价于 `ll /proc/<pid>/exe`）。
+
+```shell
+## 需要 root 才能看到全部进程的 pid 与 /proc 信息
+sudo ./oputils xc-check
+```
+
+结果写入当前目录的 `xc-report.md`（按程序归类，含 pid、exe、cwd 与监听端口）。
+
 # cmd: upload-server
 
 启动文件接收服务（gin），提供 `POST /upload` 接口，接收任意文件，以multipart表单的 `file` 字段上传（curl 也可直接使用）。服务端流式落盘：数据从网络直接写入目标文件，单次写盘、无临时文件，支持超大文件（如几十GB）。
