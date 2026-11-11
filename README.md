@@ -33,6 +33,18 @@ run `./waster -h` for help
 ./waster --mem=2 --spath=/demo/test.bin --ssize=20
 ```
 
+# cmd: code-line
+
+统计目录下的代码行数，跳过空行和纯注释行，跳过 `node_modules`、产物目录（`dist`/`build`/`target`/`out`/`bin`/`obj`/`coverage`）和隐藏目录/文件（`.git`、`.idea` 等），只统计常见源码后缀。
+
+```shell
+## 统计当前目录
+./oputils code-line
+
+## 统计指定目录
+./oputils code-line -p ./cmd
+```
+
 # cmd: upload-server
 
 启动文件接收服务（gin），提供 `POST /upload` 接口，接收任意文件，以multipart表单的 `file` 字段上传（curl 也可直接使用）。服务端流式落盘：数据从网络直接写入目标文件，单次写盘、无临时文件，支持超大文件（如几十GB）。
