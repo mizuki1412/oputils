@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/example/go-frame/pkg/cli"
+	"github.com/mizuki1412/go-frame/pkg/cli"
 	"github.com/spf13/cobra"
 	"oputils/cmd"
 )

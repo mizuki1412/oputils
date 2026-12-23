@@ -2,8 +2,8 @@ package cmd
 
 import (
 	"bufio"
-	"github.com/example/go-frame/pkg/cli"
-	"github.com/example/go-frame/pkg/library/concurrentkit"
+	"github.com/mizuki1412/go-frame/pkg/cli"
+	"github.com/mizuki1412/go-frame/pkg/library/concurrentkit"
 	"github.com/spf13/cobra"
 	"io"
 	"log"

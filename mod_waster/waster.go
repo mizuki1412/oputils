@@ -7,10 +7,10 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/example/go-frame/pkg/class"
-	"github.com/example/go-frame/pkg/library/c"
-	"github.com/example/go-frame/pkg/library/filekit"
-	"github.com/example/go-frame/pkg/service/configkit"
+	"github.com/mizuki1412/go-frame/pkg/class"
+	"github.com/mizuki1412/go-frame/pkg/library/c"
+	"github.com/mizuki1412/go-frame/pkg/library/filekit"
+	"github.com/mizuki1412/go-frame/pkg/service/configkit"
 	"github.com/shirou/gopsutil/cpu"
 	"github.com/shirou/gopsutil/mem"
 )

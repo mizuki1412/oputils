@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/example/go-frame/pkg/cli"
-	"github.com/example/go-frame/pkg/service/configkit"
+	"github.com/mizuki1412/go-frame/pkg/cli"
+	"github.com/mizuki1412/go-frame/pkg/service/configkit"
 	"github.com/spf13/cobra"
 	"net"
 	"time"
