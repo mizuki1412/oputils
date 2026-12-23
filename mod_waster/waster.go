@@ -3,8 +3,8 @@ package mod_waster
 import (
 	"log"
 	"math"
-	"math/rand/v2"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/mizuki1412/go-frame/pkg/class"
@@ -17,18 +17,16 @@ import (
 
 // 自动增压目标：内存使用率不低于 autoMemPercent，cpu 使用率不低于 autoCPUPercent。
 const (
-	autoMemPercent   = 62
-	autoCPUPercent   = 50
-	memMarginPercent = 2  // 分配时多补的比例，避免测量波动导致压不到目标
-	memCapPercent    = 70 // 总使用率上限，防止把机器压到 OOM
-	memCheckInterval = 2 * time.Minute
+	autoMemPercent    = 62
+	autoCPUPercent    = 50
+	memMarginPercent  = 2  // 分配时多补的比例，避免测量波动导致压不到目标
+	memCapPercent     = 70 // 单次补量的总使用率上限，防止把机器压到 OOM
+	memCheckInterval  = 2 * time.Minute
+	memReservePercent = 5 // 可用内存低于总内存该比例时，释放自己的占用
 
-	cpuWorkerDutyPercent = 45 // 每个占核协程平均占用比例，留出高于 50% 目标的余量
-
-	cpuBusyMin = 5
-	cpuBusyMax = 15
-	cpuIdleMin = 5
-	cpuIdleMax = 15
+	cpuMarginPercent = 2                      // cpu 目标上浮量，避免测量波动压不到目标
+	cpuCheckInterval = time.Minute            // cpu 采样校准周期
+	cpuDutyInterval  = 500 * time.Millisecond // 每核忙闲控制周期
 )
 
 func Run() {
@@ -107,20 +105,48 @@ func Run() {
 	log.Println("cpu%:", cpuStr, ", mem%: ", memStr)
 }
 
-// boostMemory 将内存使用率补到 autoMemPercent 以上，之后周期校准：低了再补，不释放。
+// boostMemory 首次把内存补到 autoMemPercent 以上，之后周期校准：
+// 低了再补；可用内存过低时释放占用，给其他进程让路。
 func boostMemory() {
 	for i := 0; i < 3; i++ {
 		if topUpMemory() == 0 {
-			return
+			break
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	go c.RecoverGoFuncWrapper(func() {
 		for {
 			time.Sleep(memCheckInterval)
-			topUpMemory()
+			rebalanceMemory()
 		}
 	})
+}
+
+// rebalanceMemory 周期校准内存：可用内存过低时释放占用，否则按需补到目标。
+func rebalanceMemory() {
+	info, err := mem.VirtualMemory()
+	if err != nil {
+		log.Println("读取内存使用率失败:", err)
+		return
+	}
+	if info.Available < info.Total*memReservePercent/100 {
+		if len(memoryHog) == 0 {
+			return
+		}
+		held := heldMemoryBytes()
+		freeMemory()
+		log.Println("可用内存仅", info.Available/1024/1024, "MB, 释放占用", held/1024/1024, "MB")
+		return
+	}
+	topUpMemory()
+}
+
+func heldMemoryBytes() uint64 {
+	var n uint64
+	for _, chunk := range memoryHog {
+		n += uint64(len(chunk))
+	}
+	return n
 }
 
 // topUpMemory 按当前使用率补量，返回本次分配的字节数；已达标则返回 0。
@@ -152,48 +178,59 @@ func neededMemBytes(currentPercent float64, total uint64) uint64 {
 	return uint64(float64(total) * (goalPercent - currentPercent) / 100)
 }
 
-// boostCPU 将总 cpu 使用率抬到 autoCPUPercent 以上：每个占核协程随机忙/闲 5-15s 轮换。
+var cpuDutyPercent atomic.Int64 // 自动增压时每核忙的比例（0-100）
+
+// boostCPU 每核一个协程按 cpuDutyPercent 忙闲，每分钟重新采样，
+// 把总 cpu 使用率维持在 autoCPUPercent 以上。
 func boostCPU() {
+	cores := runtime.NumCPU()
+	for i := 0; i < cores; i++ {
+		c.RecoverGoFuncWrapper(cpuDutyWorker)
+	}
+	adjustCPUDuty()
+	go c.RecoverGoFuncWrapper(func() {
+		for {
+			time.Sleep(cpuCheckInterval)
+			adjustCPUDuty()
+		}
+	})
+}
+
+// adjustCPUDuty 采样当前使用率并更新每核忙的比例。
+func adjustCPUDuty() {
 	pct, err := cpu.Percent(time.Second, false)
 	if err != nil || len(pct) == 0 {
-		log.Println("读取cpu使用率失败，按当前0%计算:", err)
-		pct = []float64{0}
-	}
-	need := autoCPUPercent - pct[0]
-	if need <= 0 {
-		log.Println("cpu已超过目标", formatPercent(pct[0]), "%, 不再增压")
+		log.Println("读取cpu使用率失败:", err)
 		return
 	}
-	workers := cpuWorkerCount(need, runtime.NumCPU())
-	log.Println("cpu增压: 当前", formatPercent(pct[0]), "%, 占用", workers, "/", runtime.NumCPU(), "核, 随机忙/闲", cpuBusyMin, "-", cpuBusyMax, "s")
-	for i := 0; i < workers; i++ {
-		c.RecoverGoFuncWrapper(cpuRandomCycle)
+	duty := int64(math.Round(nextCPUDuty(pct[0], float64(cpuDutyPercent.Load()))))
+	if cpuDutyPercent.Swap(duty) != duty {
+		log.Println("cpu校准: 当前", formatPercent(pct[0]), "%, 每核占用", duty, "%")
 	}
 }
 
-// cpuWorkerCount 返回把总 cpu 使用率提高 needPct 个百分点所需的占核协程数；
-// 每个协程平均占用 cpuWorkerDutyPercent% 的核，留出高于目标的余量。
-func cpuWorkerCount(needPct float64, cores int) int {
-	n := int(math.Ceil(needPct * float64(cores) / cpuWorkerDutyPercent))
-	if n > cores {
-		n = cores
+// nextCPUDuty 返回把总使用率补到目标所需的每核忙比例；
+// currentPct 已包含当前占核的贡献，所以要在 currentDuty 基础上增减。
+func nextCPUDuty(currentPct, currentDuty float64) float64 {
+	duty := currentDuty + float64(autoCPUPercent+cpuMarginPercent) - currentPct
+	if duty < 0 {
+		return 0
 	}
-	if n < 1 {
-		n = 1
+	if duty > 100 {
+		return 100
 	}
-	return n
+	return duty
 }
 
-// cpuRandomCycle 占满一核忙 cpuBusyMin~cpuBusyMax 秒，再闲 cpuIdleMin~cpuIdleMax 秒，循环往复。
-func cpuRandomCycle() {
+// cpuDutyWorker 在 cpuDutyInterval 内按 cpuDutyPercent 忙，其余时间睡眠。
+func cpuDutyWorker() {
 	for {
-		burnFor(randomDuration(cpuBusyMin, cpuBusyMax))
-		time.Sleep(randomDuration(cpuIdleMin, cpuIdleMax))
+		busy := cpuDutyInterval * time.Duration(cpuDutyPercent.Load()) / 100
+		if busy > 0 {
+			burnFor(busy)
+		}
+		time.Sleep(cpuDutyInterval - busy)
 	}
-}
-
-func randomDuration(minSec, maxSec int) time.Duration {
-	return time.Duration(minSec+rand.IntN(maxSec-minSec+1)) * time.Second
 }
 
 // burnFor 空转占满当前核，直到 d 结束。

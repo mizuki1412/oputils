@@ -8,7 +8,7 @@ import (
 func WasterCmd() *cobra.Command {
 	wasterCMD := &cobra.Command{
 		Use:  "waster",
-		Long: "不传 --cpu/--mem 时自动增压：内存使用率补到 62% 以上，cpu 随机间歇占核到 50% 以上",
+		Long: "不传 --cpu/--mem 时自动增压：内存使用率保持在 62% 以上（可用内存过低时释放），cpu 自适应保持在 50% 以上",
 		Run: func(cmd *cobra.Command, args []string) {
 			mod_waster.Run()
 			select {}

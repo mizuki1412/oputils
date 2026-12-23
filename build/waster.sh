@@ -1,7 +1,7 @@
 #! /bin/sh
 
-SERVICE_NAME=waster
-SERVICE=/mnt/www/waster
+SERVICE_NAME=oputils
+SERVICE=/mnt/www/oputils
 
 #启动方法 
 start(){

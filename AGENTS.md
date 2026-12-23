@@ -1,0 +1,71 @@
+# oputils（Go 运维工具集，单二进制 + cobra 子命令，主要跑在 Linux）
+
+## 常用命令
+
+- 构建双平台（Windows 上直接执行，CGO=0，内嵌 tzdata）：`.\build.bat` → `build/oputils.exe` + `build/oputils`（linux/amd64）
+- 只构建当前平台：`go build -o build/oputils.exe .`
+- 只构建 Linux：
+
+  ```powershell
+  $env:CGO_ENABLED="0"; $env:GOOS="linux"; $env:GOARCH="amd64"
+  go build -tags timetzdata -trimpath -ldflags="-s -w" -o build/oputils .
+  ```
+
+- 测试：`go test ./...`（单包 `go test ./mod_waster -v`）
+- 静态检查：`go vet ./...`
+- 格式化：只对改动的文件 `gofmt -w <file>`；本仓库 checkout 是 CRLF，`gofmt -l .` 会把所有 CRLF 文件都报出来，不能当门禁
+- 本地运行：`go run . <子命令> ...`，如 `go run . code-line -p ./cmd`
+- 部署：`build/app.sh start <子命令及参数...>`（nohup + pid 文件 + app.log），支持 `stop`/`restart`/`active`；`build/waster.sh` 是旧的 waster 专用脚本
+
+## 架构
+
+- 入口 `main.go`：用 go-frame `pkg/cli` 的 `RootCMD` → `AddChildCMD` → `Execute` 注册命令。
+- 当前注册 5 个命令：`waster`、`upload-server`、`upload-client`、`code-line`、`xc-check`。
+- 新增子命令：在 `cmd/` 写 `XxxCmd() *cobra.Command`（声明 flag，Run 里调业务），再在 `main.go` 加一行 `cli.AddChildCMD(cmd.XxxCmd())`。
+- `cmd/` 只做 CLI 壳，业务在 `mod_*`：
+  - `mod_waster/`：消耗 CPU/内存/磁盘。不传 `--cpu`/`--mem` 时自动增压（内存 ≥62%、CPU ≥50%，周期自校准）；按宿主机 `/proc` 统计，无 cgroup 适配。
+  - `mod_uploader/`：gin 流式上传服务（`POST /upload`）与流式上传客户端；nginx 反向代理样例在同目录 `nginx_upload.conf`。
+  - `cmd/code_line.go`、`cmd/xc_check.go`：自包含工具（代码行统计 / Linux 监听端口汇总）。
+- 测试位置：`cmd/xc_check_test.go`（netstat 解析）、`mod_waster/waster_test.go`（增压目标计算）。
+- flag 读取链路：Cobra flag → go-frame 在 Run 前 `viper.BindPFlags` → `configkit.GetString/GetInt("同名flag")`。名字必须一致，默认值也常在 cmd 和 mod 各写一遍：
+
+  ```go
+  // cmd/upload_server.go
+  uploadServerCmd.Flags().String("port", "18080", "监听端口")
+  // mod_uploader/server.go
+  port := configkit.GetString("port", "18080")
+  ```
+
+  `cmd/code_line.go` 直接用 `cmd.Flags().GetString("path")`，属现状例外。
+- go-frame 还会自动加载当前目录下的 `config.yaml`（存在时），取值优先级 flag > 环境变量 > config > 默认值。
+
+## 约定与边界
+
+- 代码要同时能编译 Windows 和 Linux（服务器运行 Linux）；不要引入只有单平台能编译的依赖/系统调用。`xc-check` 依赖 Linux 的 `/proc` 与 `netstat`，只在运行时使用。
+- 大文件路径必须保持流式：客户端用 `io.Pipe` + multipart，服务端用 `MultipartReader` 直写磁盘；不要改成 `io.ReadAll` 或临时文件中转。
+- 日志、注释、用户可见文案用中文；只写解释“为什么”的短注释。
+- 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`cmd/xc_check.go`）。
+- 命令、flag、行为变化同步更新 `README.md`（用户文档）。
+- go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.0.2`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
+
+## 完成前验证
+
+1. `go vet ./...` 通过
+2. `go test ./...` 全部通过
+3. 改动过的 `.go` 文件 `gofmt -w` 后无 diff
+4. 涉及构建/依赖的改动，再跑一次 `.\build.bat`，确认 Windows 与 Linux 两个产物都生成成功
+
+## 陷阱
+
+- `go.work` / `go.work.sum` 已被删除且在 `.gitignore` 里；不要重建指向本地 go-frame 的 workspace，否则会绕过 v1.0.2。
+- `cmd/tcp_con.go`（`TcpConCmd`）和 `cmd/test0.go`（`Test`）没有在 `main.go` 注册，是遗留/未接线代码；改了也不会出现在二进制里。
+- `cmd/test0.go` 硬编码 `D:/ycj/doris-data`，属于临时脚本，不要当生产功能。
+- `waster` 自动增压只在 `--cpu` 和 `--mem` 都不传时启用；只传一个，另一个不会自动补。`--mem` 单位是 MB。README 里的 `--core` 示例是过时的（没有这个 flag）。
+- `waster` 按宿主机 `/proc/meminfo`、`/proc/stat` 计算，容器里会越过 cgroup 限额（内存可能被 OOM kill、CPU 可能打满配额），容器场景不要直接用。
+- `build/oputils`、`build/oputils.exe`、`build/waster` 是构建产物（已 gitignore）；`build/app.sh`、`build/waster.sh` 是跟踪的脚本。
+- 仓库在 Windows 下 checkout 为 CRLF，gofmt 认为 CRLF 文件未格式化，这是行尾差异不是代码问题。
+
+## 详细文档
+
+- 用户使用说明：`README.md`
+- nginx 上传配置样例：`mod_uploader/nginx_upload.conf`
