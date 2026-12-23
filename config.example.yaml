@@ -1,0 +1,31 @@
+# oputils 配置示例：放在运行目录下自动加载（config.yaml），或用 -c /path/xxx.yml 指定
+# 本文件只演示 waster 的数据库保活配置，其余 go-frame 通用配置项按需补充
+
+waster:
+  db:
+    # 默认 true；设为 false 可整体关闭数据库读写
+    enabled: true
+    # 测试库名：启动时检查是否存在，不存在自动创建
+    database: oputils
+    # 表数量与初始总行数（均分到每张表，默认 20 张表共 10 万行）
+    tableCount: 20
+    totalRows: 100000
+    # 每隔随机 5-10 分钟读写一次（单位：分钟）
+    intervalMin: 5
+    intervalMax: 10
+    # 可配置多个数据库连接，每个连接独立执行建库/建表/灌数/周期读写
+    conns:
+      - name: mysql-test
+        driver: mysql          # mysql 或 postgres
+        host: 127.0.0.1
+        port: 3306             # 留空默认 3306 / 5432
+        user: root
+        password: "123456"
+        # database: oputils    # 可选，单个连接覆盖顶层库名
+      - name: pg-test
+        driver: postgres
+        host: 127.0.0.1
+        port: 5432
+        user: postgres
+        password: postgres
+        sslmode: disable       # postgres 的 sslmode，默认 disable

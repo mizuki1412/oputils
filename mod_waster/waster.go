@@ -34,6 +34,9 @@ func Run() {
 	cores := runtime.NumCPU()
 	runtime.GOMAXPROCS(cores)
 
+	// 数据库保活：按 waster.db 配置为每个数据库连接启动读写协程，未配置时自动跳过
+	startDBWaster()
+
 	spath := configkit.GetString("spath")
 	ssize := configkit.GetInt("ssize", 0)
 	if spath != "" && ssize > 0 {

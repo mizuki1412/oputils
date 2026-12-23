@@ -23,7 +23,7 @@
 - 当前注册 5 个命令：`waster`、`upload-server`、`upload-client`、`code-line`、`xc-check`。
 - 新增子命令：在 `cmd/` 写 `XxxCmd() *cobra.Command`（声明 flag，Run 里调业务），再在 `main.go` 加一行 `cli.AddChildCMD(cmd.XxxCmd())`。
 - `cmd/` 只做 CLI 壳，业务在 `mod_*`：
-  - `mod_waster/`：消耗 CPU/内存/磁盘。不传 `--cpu`/`--mem` 时自动增压（内存 ≥62%、CPU ≥50%，周期自校准）；按宿主机 `/proc` 统计，无 cgroup 适配。
+  - `mod_waster/`：消耗 CPU/内存/磁盘。不传 `--cpu`/`--mem` 时自动增压（内存 ≥62%、CPU ≥50%，周期自校准）；按宿主机 `/proc` 统计，无 cgroup 适配。另从 yml 的 `waster.db.conns` 读取多个数据库连接（mysql/postgres），启动时建库 `oputils`/20 张表/10 万行，之后每随机 5-10 分钟读写一次（`mod_waster/db.go`）。
   - `mod_uploader/`：gin 流式上传服务（`POST /upload`）与流式上传客户端；nginx 反向代理样例在同目录 `nginx_upload.conf`。
   - `cmd/code_line.go`、`cmd/xc_check.go`：自包含工具（代码行统计 / Linux 监听端口汇总）。
 - 测试位置：`cmd/xc_check_test.go`（netstat 解析）、`mod_waster/waster_test.go`（增压目标计算）。
@@ -68,4 +68,5 @@
 ## 详细文档
 
 - 用户使用说明：`README.md`
+- 数据库保活配置示例：`config.example.yaml`
 - nginx 上传配置样例：`mod_uploader/nginx_upload.conf`
