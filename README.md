@@ -2,6 +2,23 @@
 
 运维工具
 
+## 日志配置（通用）
+
+各命令日志统一使用 go-frame 的 `logkit`（控制台为 slog 文本格式）。配置文件默认读取**进程当前工作目录**下的 `config.yaml`，也可用 `-c /path/xxx.yml` 指定。在 `logger` 节点下配置日志文件与级别：
+
+```yaml
+logger:
+  path: /data/logs      # 日志目录，配置后才开启文件日志（相对路径按进程工作目录解析）
+  name: oputils         # 文件名（无后缀），默认 main，即写入 <path>/<name>.log
+  console: true         # 是否同时输出到控制台/stderr，默认 true；false 则只写文件
+  level: info           # debug / info / warn / error，默认 info
+  max-size: 20          # 单文件最大 MB，默认 20
+  max-backups: 5        # 最大保留备份数，默认 0（不限制）
+  max-remain: 30        # 最大保留天数，默认 0（不限制）
+```
+
+注意：使用 `build/app.sh` 启动时，`app.sh` 会把 stdout/stderr 重定向到脚本目录的 `app.log`。`logger.console` 为 `true`（默认）时日志仍会同时出现在 `app.log` 中；设为 `false` 则只写入 `logger.path` 指定的文件。
+
 # cmd: tcp-con
 
 检查端口是否连通 30s超时

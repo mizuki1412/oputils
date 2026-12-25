@@ -44,6 +44,7 @@
 - 代码要同时能编译 Windows 和 Linux（服务器运行 Linux）；不要引入只有单平台能编译的依赖/系统调用。`xc-check` 依赖 Linux 的 `/proc` 与 `netstat`，只在运行时使用。
 - 大文件路径必须保持流式：客户端用 `io.Pipe` + multipart，服务端用 `MultipartReader` 直写磁盘；不要改成 `io.ReadAll` 或临时文件中转。
 - 日志、注释、用户可见文案用中文；只写解释“为什么”的短注释。
+- 日志统一用 go-frame 的 `logkit`，不要引标准库 `log`；`logkit.Info` 等的 `args` 是 slog 键值对，多参数先用 `fmt.Sprintf` 拼成单条 msg 再传（写文件需配 `logger.path`）。
 - 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`cmd/xc_check.go`）。
 - 命令、flag、行为变化同步更新 `README.md`（用户文档）。
 - go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.0.2`；要改框架请发新版本再升级，不要恢复本地 `go.work`。

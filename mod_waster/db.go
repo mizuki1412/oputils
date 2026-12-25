@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"math/rand"
 	"net"
@@ -16,6 +15,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
 	"github.com/mizuki1412/go-frame/pkg/library/c"
+	"github.com/mizuki1412/go-frame/pkg/service/logkit"
 	"github.com/spf13/viper"
 )
 
@@ -67,7 +67,7 @@ func loadDBConfig() DBConfig {
 func parseDBConfig(v *viper.Viper) DBConfig {
 	var cfg DBConfig
 	if err := v.UnmarshalKey(dbConfigKey, &cfg); err != nil {
-		log.Println("解析", dbConfigKey, "配置失败:", err)
+		logkit.Info(fmt.Sprintf("解析 %s 配置失败: %v", dbConfigKey, err))
 		return DBConfig{}
 	}
 	return normalizeDBConfig(cfg)
@@ -166,23 +166,23 @@ func validateDBName(name string) error {
 func startDBWaster() {
 	cfg := loadDBConfig()
 	if cfg.Enabled != nil && !*cfg.Enabled {
-		log.Println("数据库读写已关闭 (waster.db.enabled=false)")
+		logkit.Info("数据库读写已关闭 (waster.db.enabled=false)")
 		return
 	}
 	if len(cfg.Conns) == 0 {
-		log.Println("未配置 waster.db.conns，跳过数据库读写")
+		logkit.Info("未配置 waster.db.conns，跳过数据库读写")
 		return
 	}
 	for i := range cfg.Conns {
 		conn := cfg.Conns[i]
 		if err := conn.validate(); err != nil {
-			log.Printf("数据库连接 %s 配置错误: %v，已跳过", conn.Name, err)
+			logkit.Info(fmt.Sprintf("数据库连接 %s 配置错误: %v，已跳过", conn.Name, err))
 			continue
 		}
 		w := newDBWorker(conn, cfg)
 		c.RecoverGoFuncWrapper(w.run)
-		log.Printf("数据库读写已启动: %s (%s %s:%s/%s)，每 %d-%d 分钟随机读写一次",
-			conn.Name, conn.Driver, conn.Host, conn.Port, conn.Database, cfg.IntervalMin, cfg.IntervalMax)
+		logkit.Info(fmt.Sprintf("数据库读写已启动: %s (%s %s:%s/%s)，每 %d-%d 分钟随机读写一次",
+			conn.Name, conn.Driver, conn.Host, conn.Port, conn.Database, cfg.IntervalMin, cfg.IntervalMax))
 	}
 }
 
@@ -243,10 +243,10 @@ func (w *dbWorker) run() {
 	w.connectWithRetry()
 	for {
 		wait := randomInterval(w.cfg.IntervalMin, w.cfg.IntervalMax)
-		log.Printf("[db] %s 下次读写将在约 %s 后", w.conn.Name, wait.Round(time.Second))
+		logkit.Info(fmt.Sprintf("[db] %s 下次读写将在约 %s 后", w.conn.Name, wait.Round(time.Second)))
 		time.Sleep(wait)
 		if err := w.tick(); err != nil {
-			log.Printf("[db] %s 读写失败: %v，稍后重新检查数据库", w.conn.Name, err)
+			logkit.Info(fmt.Sprintf("[db] %s 读写失败: %v，稍后重新检查数据库", w.conn.Name, err))
 			w.close()
 			w.connectWithRetry()
 		}
@@ -258,7 +258,7 @@ func (w *dbWorker) connectWithRetry() {
 		if err := w.ensure(); err == nil {
 			return
 		} else {
-			log.Printf("[db] %s 初始化失败: %v，%s 后重试", w.conn.Name, err, dbRetryInterval)
+			logkit.Info(fmt.Sprintf("[db] %s 初始化失败: %v，%s 后重试", w.conn.Name, err, dbRetryInterval))
 		}
 		time.Sleep(dbRetryInterval)
 	}
@@ -299,9 +299,9 @@ func (w *dbWorker) ensure() error {
 	}
 	_ = admin.Close()
 	if exists {
-		log.Printf("[db] %s 数据库 %s 已存在", w.conn.Name, w.conn.Database)
+		logkit.Info(fmt.Sprintf("[db] %s 数据库 %s 已存在", w.conn.Name, w.conn.Database))
 	} else {
-		log.Printf("[db] %s 已创建数据库 %s", w.conn.Name, w.conn.Database)
+		logkit.Info(fmt.Sprintf("[db] %s 已创建数据库 %s", w.conn.Name, w.conn.Database))
 	}
 
 	db, err := w.openTarget()
@@ -326,7 +326,7 @@ func (w *dbWorker) ensure() error {
 				return fmt.Errorf("创建表 %s 失败: %w", table, err)
 			}
 		}
-		log.Printf("[db] %s 已创建表 %s", w.conn.Name, table)
+		logkit.Info(fmt.Sprintf("[db] %s 已创建表 %s", w.conn.Name, table))
 	}
 
 	total := 0
@@ -349,9 +349,9 @@ func (w *dbWorker) ensure() error {
 		total += int(cnt) + need
 	}
 	if seeded > 0 {
-		log.Printf("[db] %s 初始化数据完成: 新增 %d 行，当前共 %d 行", w.conn.Name, seeded, total)
+		logkit.Info(fmt.Sprintf("[db] %s 初始化数据完成: 新增 %d 行，当前共 %d 行", w.conn.Name, seeded, total))
 	} else {
-		log.Printf("[db] %s 数据已就绪: 当前共 %d 行", w.conn.Name, total)
+		logkit.Info(fmt.Sprintf("[db] %s 数据已就绪: 当前共 %d 行", w.conn.Name, total))
 	}
 	return nil
 }
@@ -484,8 +484,8 @@ func (w *dbWorker) tick() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	log.Printf("[db] %s 读写完成: 表=%s 写入=%d 更新=%d 清理=%d 读到=%d 当前行数=%d",
-		w.conn.Name, table, inserted, updated, deleted, read, total)
+	logkit.Info(fmt.Sprintf("[db] %s 读写完成: 表=%s 写入=%d 更新=%d 清理=%d 读到=%d 当前行数=%d",
+		w.conn.Name, table, inserted, updated, deleted, read, total))
 	return nil
 }
 

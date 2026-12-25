@@ -1,7 +1,7 @@
 package mod_waster
 
 import (
-	"log"
+	"fmt"
 	"math"
 	"runtime"
 	"sync/atomic"
@@ -11,6 +11,7 @@ import (
 	"github.com/mizuki1412/go-frame/pkg/library/c"
 	"github.com/mizuki1412/go-frame/pkg/library/filekit"
 	"github.com/mizuki1412/go-frame/pkg/service/configkit"
+	"github.com/mizuki1412/go-frame/pkg/service/logkit"
 	"github.com/shirou/gopsutil/cpu"
 	"github.com/shirou/gopsutil/mem"
 )
@@ -30,7 +31,7 @@ const (
 )
 
 func Run() {
-	//log.Println(runtime.NumCPU())
+	//logkit.Info(fmt.Sprint(runtime.NumCPU()))
 	cores := runtime.NumCPU()
 	runtime.GOMAXPROCS(cores)
 
@@ -40,7 +41,7 @@ func Run() {
 	spath := configkit.GetString("spath")
 	ssize := configkit.GetInt("ssize", 0)
 	if spath != "" && ssize > 0 {
-		log.Println("开始生成文件", spath, ssize, "GB")
+		logkit.Info(fmt.Sprintf("开始生成文件 %s %d GB", spath, ssize))
 		_ = filekit.CheckFilePath(spath)
 		d := make([]byte, 1024*1024*1024, 1024*1024*1024)
 		for k := 0; k < ssize; k++ {
@@ -51,14 +52,14 @@ func Run() {
 	memAdd := configkit.GetInt("mem")
 	if cpuR <= 0 && memAdd <= 0 {
 		// 自动增压：不传 cpu/mem 参数时，检测当前使用率并补量到目标
-		log.Println("自动增压模式: 内存目标", autoMemPercent, "%+, cpu目标", autoCPUPercent, "%+")
+		logkit.Info(fmt.Sprintf("自动增压模式: 内存目标%d%%+, cpu目标%d%%+", autoMemPercent, autoCPUPercent))
 		boostMemory()
 		boostCPU()
 	} else {
 		// cpu调整
 		if cpuR > 0 {
 			if cpuR > 100 {
-				log.Println("cpu不可大于100")
+				logkit.Info("cpu不可大于100")
 				return
 			}
 			// 按核数开协程
@@ -105,7 +106,7 @@ func Run() {
 	if memInfo != nil {
 		memStr = formatPercent(memInfo.UsedPercent)
 	}
-	log.Println("cpu%:", cpuStr, ", mem%: ", memStr)
+	logkit.Info(fmt.Sprintf("cpu%%: %s, mem%%: %s", cpuStr, memStr))
 }
 
 // boostMemory 首次把内存补到 autoMemPercent 以上，之后周期校准：
@@ -129,7 +130,7 @@ func boostMemory() {
 func rebalanceMemory() {
 	info, err := mem.VirtualMemory()
 	if err != nil {
-		log.Println("读取内存使用率失败:", err)
+		logkit.Info(fmt.Sprintf("读取内存使用率失败: %v", err))
 		return
 	}
 	if info.Available < info.Total*memReservePercent/100 {
@@ -138,7 +139,7 @@ func rebalanceMemory() {
 		}
 		held := heldMemoryBytes()
 		freeMemory()
-		log.Println("可用内存仅", info.Available/1024/1024, "MB, 释放占用", held/1024/1024, "MB")
+		logkit.Info(fmt.Sprintf("可用内存仅 %d MB, 释放占用 %d MB", info.Available/1024/1024, held/1024/1024))
 		return
 	}
 	topUpMemory()
@@ -156,7 +157,7 @@ func heldMemoryBytes() uint64 {
 func topUpMemory() uint64 {
 	info, err := mem.VirtualMemory()
 	if err != nil {
-		log.Println("读取内存使用率失败:", err)
+		logkit.Info(fmt.Sprintf("读取内存使用率失败: %v", err))
 		return 0
 	}
 	need := neededMemBytes(info.UsedPercent, info.Total)
@@ -164,7 +165,7 @@ func topUpMemory() uint64 {
 		return 0
 	}
 	allocateMemory(need)
-	log.Println("内存增压: 当前", formatPercent(info.UsedPercent), "%, 分配", need/1024/1024, "MB")
+	logkit.Info(fmt.Sprintf("内存增压: 当前 %s%%, 分配 %d MB", formatPercent(info.UsedPercent), need/1024/1024))
 	return need
 }
 
@@ -203,12 +204,12 @@ func boostCPU() {
 func adjustCPUDuty() {
 	pct, err := cpu.Percent(time.Second, false)
 	if err != nil || len(pct) == 0 {
-		log.Println("读取cpu使用率失败:", err)
+		logkit.Info(fmt.Sprintf("读取cpu使用率失败: %v", err))
 		return
 	}
 	duty := int64(math.Round(nextCPUDuty(pct[0], float64(cpuDutyPercent.Load()))))
 	if cpuDutyPercent.Swap(duty) != duty {
-		log.Println("cpu校准: 当前", formatPercent(pct[0]), "%, 每核占用", duty, "%")
+		logkit.Info(fmt.Sprintf("cpu校准: 当前 %s%%, 每核占用 %d%%", formatPercent(pct[0]), duty))
 	}
 }
 

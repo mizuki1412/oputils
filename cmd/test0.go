@@ -4,9 +4,9 @@ import (
 	"bufio"
 	"github.com/mizuki1412/go-frame/pkg/cli"
 	"github.com/mizuki1412/go-frame/pkg/library/concurrentkit"
+	"github.com/mizuki1412/go-frame/pkg/service/logkit"
 	"github.com/spf13/cobra"
 	"io"
-	"log"
 	"os"
 	"strings"
 )
@@ -27,7 +27,7 @@ func Test() {
 							handle(path, files[k])
 							err := os.Remove(path + "/" + files[k].Name())
 							if err != nil {
-								log.Println(err.Error())
+								logkit.Info(err.Error())
 							}
 						}, true)
 					}
@@ -42,7 +42,7 @@ func Test() {
 }
 
 func handle(path string, f os.DirEntry) {
-	log.Println(f.Name())
+	logkit.Info(f.Name())
 	file, err := os.Open(path + "/" + f.Name())
 	if err != nil {
 		panic(err)
