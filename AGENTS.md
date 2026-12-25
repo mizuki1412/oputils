@@ -47,7 +47,7 @@
 - 日志统一用 go-frame 的 `logkit`，不要引标准库 `log`；`logkit.Info` 等的 `args` 是 slog 键值对，多参数先用 `fmt.Sprintf` 拼成单条 msg 再传（写文件需配 `logger.path`）。
 - 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`cmd/xc_check.go`）。
 - 命令、flag、行为变化同步更新 `README.md`（用户文档）。
-- go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.0.2`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
+- go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.1.0`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
 
 ## 完成前验证
 
@@ -58,12 +58,12 @@
 
 ## 陷阱
 
-- `go.work` / `go.work.sum` 已被删除且在 `.gitignore` 里；不要重建指向本地 go-frame 的 workspace，否则会绕过 v1.0.2。
+- `go.work` / `go.work.sum` 已被删除且在 `.gitignore` 里；不要重建指向本地 go-frame 的 workspace，否则会绕过 v1.1.0。
 - `cmd/tcp_con.go`（`TcpConCmd`）和 `cmd/test0.go`（`Test`）没有在 `main.go` 注册，是遗留/未接线代码；改了也不会出现在二进制里。
 - `cmd/test0.go` 硬编码 `D:/ycj/doris-data`，属于临时脚本，不要当生产功能。
 - `waster` 自动增压只在 `--cpu` 和 `--mem` 都不传时启用；只传一个，另一个不会自动补。`--mem` 单位是 MB。README 里的 `--core` 示例是过时的（没有这个 flag）。
 - `waster` 按宿主机 `/proc/meminfo`、`/proc/stat` 计算，容器里会越过 cgroup 限额（内存可能被 OOM kill、CPU 可能打满配额），容器场景不要直接用。
-- `build/oputils`、`build/oputils.exe`、`build/waster` 是构建产物（已 gitignore）；`build/app.sh`、`build/waster.sh` 是跟踪的脚本。
+- `build/oputils`、`build/oputils.exe`、`build/waster` 是构建产物（已 gitignore）；`build/app.sh`、`build/waster.sh`、`build/config.yaml` 是跟踪的脚本/配置。
 - 仓库在 Windows 下 checkout 为 CRLF，gofmt 认为 CRLF 文件未格式化，这是行尾差异不是代码问题。
 
 ## 详细文档
