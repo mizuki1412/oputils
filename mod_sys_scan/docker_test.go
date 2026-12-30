@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"oputils/common/fileutil"
 )
 
 func TestDockerInspectParseAnalyzeAndPack(t *testing.T) {
@@ -177,7 +179,7 @@ func TestDockerInspectParseAnalyzeAndPack(t *testing.T) {
 	findRes := func(path, kind string) *Resource {
 		path = filepath.Clean(path)
 		for i := range c.Resources {
-			if samePath(c.Resources[i].Path, path) && c.Resources[i].Kind == kind {
+			if fileutil.SamePath(c.Resources[i].Path, path) && c.Resources[i].Kind == kind {
 				return &c.Resources[i]
 			}
 		}

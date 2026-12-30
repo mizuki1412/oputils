@@ -7,16 +7,14 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
-	"net"
-	"regexp"
 	"strings"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
 	"github.com/mizuki1412/go-frame/pkg/library/c"
 	"github.com/mizuki1412/go-frame/pkg/service/logkit"
 	"github.com/spf13/viper"
+	"oputils/common/dbutil"
 )
 
 // 数据库“保活”配置：在 yml 的 waster.db 下配置多个连接，
@@ -35,8 +33,6 @@ const (
 	randCharset        = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 )
 
-var dbNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
-
 // DBConfig 对应 yml 中的 waster.db 节点。
 type DBConfig struct {
 	Enabled     *bool    `mapstructure:"enabled"`
@@ -49,16 +45,7 @@ type DBConfig struct {
 }
 
 // DBConn 单个数据库连接；Database 留空时使用顶层的 waster.db.database。
-type DBConn struct {
-	Name     string `mapstructure:"name"`
-	Driver   string `mapstructure:"driver"`
-	Host     string `mapstructure:"host"`
-	Port     string `mapstructure:"port"`
-	User     string `mapstructure:"user"`
-	Password string `mapstructure:"password"`
-	Database string `mapstructure:"database"`
-	SSLMode  string `mapstructure:"sslmode"`
-}
+type DBConn = dbutil.Conn
 
 func loadDBConfig() DBConfig {
 	return parseDBConfig(viper.GetViper())
@@ -132,36 +119,6 @@ func normalizeDriver(driver string) string {
 	}
 }
 
-func (c DBConn) validate() error {
-	switch c.Driver {
-	case "mysql", "postgres":
-	default:
-		return fmt.Errorf("不支持的 driver %q（支持 mysql/postgres）", c.Driver)
-	}
-	if c.Host == "" {
-		return errors.New("host 不能为空")
-	}
-	if c.User == "" {
-		return errors.New("user 不能为空")
-	}
-	if err := validateDBName(c.Database); err != nil {
-		return err
-	}
-	switch c.SSLMode {
-	case "", "disable", "require", "verify-ca", "verify-full":
-	default:
-		return fmt.Errorf("不支持的 sslmode %q", c.SSLMode)
-	}
-	return nil
-}
-
-func validateDBName(name string) error {
-	if !dbNamePattern.MatchString(name) {
-		return fmt.Errorf("数据库名 %q 不合法（仅允许字母、数字、下划线，且不以数字开头）", name)
-	}
-	return nil
-}
-
 // startDBWaster 读取配置并为每个数据库连接启动一个保活协程。
 func startDBWaster() {
 	cfg := loadDBConfig()
@@ -175,7 +132,7 @@ func startDBWaster() {
 	}
 	for i := range cfg.Conns {
 		conn := cfg.Conns[i]
-		if err := conn.validate(); err != nil {
+		if err := conn.Validate(); err != nil {
 			logkit.Info(fmt.Sprintf("数据库连接 %s 配置错误: %v，已跳过", conn.Name, err))
 			continue
 		}
@@ -333,7 +290,7 @@ func (w *dbWorker) ensure() error {
 	seeded := 0
 	for i, table := range w.tables {
 		var cnt int64
-		q := "SELECT COUNT(*) FROM " + quoteIdentByDriver(w.conn.Driver, table)
+		q := "SELECT COUNT(*) FROM " + dbutil.QuoteIdent(w.conn.Driver, table)
 		if err := db.QueryRowContext(ctx, q).Scan(&cnt); err != nil {
 			return fmt.Errorf("统计表 %s 行数失败: %w", table, err)
 		}
@@ -367,7 +324,7 @@ func (w *dbWorker) openAdmin() (*sql.DB, error) {
 	}
 	var lastErr error
 	for _, name := range candidates {
-		db, err := sql.Open(w.conn.Driver, dataSourceName(w.conn, name))
+		db, err := sql.Open(w.conn.Driver, dbutil.BuildDSN(w.conn, name, dbConnectTimeout, dbOpTimeout))
 		if err != nil {
 			lastErr = err
 			continue
@@ -385,7 +342,7 @@ func (w *dbWorker) openAdmin() (*sql.DB, error) {
 }
 
 func (w *dbWorker) openTarget() (*sql.DB, error) {
-	db, err := sql.Open(w.conn.Driver, dataSourceName(w.conn, w.conn.Database))
+	db, err := sql.Open(w.conn.Driver, dbutil.BuildDSN(w.conn, w.conn.Database, dbConnectTimeout, dbOpTimeout))
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +367,7 @@ func (w *dbWorker) databaseExists(ctx context.Context, db *sql.DB) (bool, error)
 }
 
 func (w *dbWorker) createDatabase(ctx context.Context, db *sql.DB) error {
-	name := quoteIdentByDriver(w.conn.Driver, w.conn.Database)
+	name := dbutil.QuoteIdent(w.conn.Driver, w.conn.Database)
 	if w.conn.Driver == "mysql" {
 		_, err := db.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+name+" DEFAULT CHARACTER SET utf8mb4")
 		return err
@@ -437,7 +394,7 @@ func (w *dbWorker) tick() error {
 
 	idx := rand.Intn(len(w.tables))
 	table := w.tables[idx]
-	qtable := quoteIdentByDriver(w.conn.Driver, table)
+	qtable := dbutil.QuoteIdent(w.conn.Driver, table)
 
 	inserted, err := w.insertRandomRows(ctx, table, 1+rand.Intn(5))
 	if err != nil {
@@ -457,8 +414,8 @@ func (w *dbWorker) tick() error {
 		return fmt.Errorf("统计 %s 行数失败: %w", table, err)
 	}
 	query := "SELECT " + selectColumns(w.conn.Driver) + " FROM " + qtable +
-		" WHERE " + quoteIdentByDriver(w.conn.Driver, "status") + " = " + placeholder(w.conn.Driver, 1) +
-		" ORDER BY " + quoteIdentByDriver(w.conn.Driver, "id") + " DESC LIMIT 3"
+		" WHERE " + dbutil.QuoteIdent(w.conn.Driver, "status") + " = " + dbutil.Placeholder(w.conn.Driver, 1) +
+		" ORDER BY " + dbutil.QuoteIdent(w.conn.Driver, "id") + " DESC LIMIT 3"
 	rows, err := w.db.QueryContext(ctx, query, rand.Intn(4))
 	if err != nil {
 		return fmt.Errorf("查询 %s 失败: %w", table, err)
@@ -537,18 +494,18 @@ func (w *dbWorker) insertRandomRows(ctx context.Context, table string, n int) (i
 
 func (w *dbWorker) updateRandomRows(ctx context.Context, table string, n int) (int, error) {
 	driver := w.conn.Driver
-	qtable := quoteIdentByDriver(driver, table)
+	qtable := dbutil.QuoteIdent(driver, table)
 	orderExpr := "RAND()"
 	if driver == "postgres" {
 		orderExpr = "RANDOM()"
 	}
-	selectID := "SELECT " + quoteIdentByDriver(driver, "id") + " FROM " + qtable + " ORDER BY " + orderExpr + " LIMIT 1"
+	selectID := "SELECT " + dbutil.QuoteIdent(driver, "id") + " FROM " + qtable + " ORDER BY " + orderExpr + " LIMIT 1"
 	updateSQL := "UPDATE " + qtable + " SET " +
-		quoteIdentByDriver(driver, "status") + " = " + placeholder(driver, 1) + ", " +
-		quoteIdentByDriver(driver, "amount") + " = " + placeholder(driver, 2) + ", " +
-		quoteIdentByDriver(driver, "payload") + " = " + placeholder(driver, 3) + ", " +
-		quoteIdentByDriver(driver, "updated_at") + " = " + placeholder(driver, 4) +
-		" WHERE " + quoteIdentByDriver(driver, "id") + " = " + placeholder(driver, 5)
+		dbutil.QuoteIdent(driver, "status") + " = " + dbutil.Placeholder(driver, 1) + ", " +
+		dbutil.QuoteIdent(driver, "amount") + " = " + dbutil.Placeholder(driver, 2) + ", " +
+		dbutil.QuoteIdent(driver, "payload") + " = " + dbutil.Placeholder(driver, 3) + ", " +
+		dbutil.QuoteIdent(driver, "updated_at") + " = " + dbutil.Placeholder(driver, 4) +
+		" WHERE " + dbutil.QuoteIdent(driver, "id") + " = " + dbutil.Placeholder(driver, 5)
 
 	updated := 0
 	for i := 0; i < n; i++ {
@@ -572,11 +529,11 @@ func (w *dbWorker) updateRandomRows(ctx context.Context, table string, n int) (i
 // 初始灌入的行 id 为 1..baseRows，后续新增行 id 都大于 baseRows。
 func (w *dbWorker) trimSurplusRows(ctx context.Context, table string, baseRows, maxDelete int) (int, error) {
 	driver := w.conn.Driver
-	qtable := quoteIdentByDriver(driver, table)
-	qid := quoteIdentByDriver(driver, "id")
-	selectID := "SELECT " + qid + " FROM " + qtable + " WHERE " + qid + " > " + placeholder(driver, 1) +
+	qtable := dbutil.QuoteIdent(driver, table)
+	qid := dbutil.QuoteIdent(driver, "id")
+	selectID := "SELECT " + qid + " FROM " + qtable + " WHERE " + qid + " > " + dbutil.Placeholder(driver, 1) +
 		" ORDER BY " + qid + " ASC LIMIT 1"
-	deleteSQL := "DELETE FROM " + qtable + " WHERE " + qid + " = " + placeholder(driver, 1)
+	deleteSQL := "DELETE FROM " + qtable + " WHERE " + qid + " = " + dbutil.Placeholder(driver, 1)
 
 	deleted := 0
 	for i := 0; i < maxDelete; i++ {
@@ -631,99 +588,38 @@ func randString(n int) string {
 	return string(b)
 }
 
-func dataSourceName(conn DBConn, dbName string) string {
-	if conn.Driver == "mysql" {
-		return mysqlDSN(conn, dbName)
-	}
-	return postgresDSN(conn, dbName)
-}
-
-func mysqlDSN(conn DBConn, dbName string) string {
-	cfg := mysql.NewConfig()
-	cfg.User = conn.User
-	cfg.Passwd = conn.Password
-	cfg.Net = "tcp"
-	cfg.Addr = net.JoinHostPort(conn.Host, conn.Port)
-	cfg.DBName = dbName
-	cfg.ParseTime = true
-	cfg.Loc = time.Local
-	cfg.Timeout = dbConnectTimeout
-	cfg.ReadTimeout = dbOpTimeout
-	cfg.WriteTimeout = dbOpTimeout
-	cfg.Params = map[string]string{}
-	_ = cfg.Apply(mysql.Charset("utf8mb4", ""))
-	return cfg.FormatDSN()
-}
-
-func postgresDSN(conn DBConn, dbName string) string {
-	ssl := conn.SSLMode
-	if ssl == "" {
-		ssl = "disable"
-	}
-	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s connect_timeout=%d",
-		quotePGValue(conn.Host), quotePGValue(conn.Port), quotePGValue(conn.User), quotePGValue(conn.Password),
-		quotePGValue(dbName), ssl, int(dbConnectTimeout/time.Second))
-}
-
-// quotePGValue 按 libpq 关键字/值形式的规则转义 DSN 值。
-func quotePGValue(v string) string {
-	if v == "" {
-		return v
-	}
-	if strings.ContainsAny(v, " \t\n\r'\\") {
-		v = strings.ReplaceAll(v, `\`, `\\`)
-		v = strings.ReplaceAll(v, `'`, `\'`)
-		return "'" + v + "'"
-	}
-	return v
-}
-
-func quoteIdentByDriver(driver, name string) string {
-	if driver == "mysql" {
-		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
-	}
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-}
-
-func placeholder(driver string, n int) string {
-	if driver == "mysql" {
-		return "?"
-	}
-	return fmt.Sprintf("$%d", n)
-}
-
 func selectColumns(driver string) string {
 	cols := []string{"id", "name", "code", "status", "amount", "payload", "created_at", "updated_at"}
 	quoted := make([]string, len(cols))
 	for i, col := range cols {
-		quoted[i] = quoteIdentByDriver(driver, col)
+		quoted[i] = dbutil.QuoteIdent(driver, col)
 	}
 	return strings.Join(quoted, ", ")
 }
 
 func createTableSQL(driver, table string) []string {
-	q := quoteIdentByDriver(driver, table)
+	q := dbutil.QuoteIdent(driver, table)
 	if driver == "mysql" {
 		return []string{fmt.Sprintf(
 			"CREATE TABLE IF NOT EXISTS %s (`id` BIGINT NOT NULL AUTO_INCREMENT, `name` VARCHAR(64) NOT NULL, `code` VARCHAR(32) NOT NULL, `status` TINYINT NOT NULL DEFAULT 0, `amount` DECIMAL(12,2) NOT NULL DEFAULT 0, `payload` VARCHAR(512) NOT NULL DEFAULT '', `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_status` (`status`), KEY `idx_created_at` (`created_at`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4", q)}
 	}
 	return []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s ("id" BIGSERIAL PRIMARY KEY, "name" VARCHAR(64) NOT NULL, "code" VARCHAR(32) NOT NULL, "status" SMALLINT NOT NULL DEFAULT 0, "amount" NUMERIC(12,2) NOT NULL DEFAULT 0, "payload" VARCHAR(512) NOT NULL DEFAULT '', "created_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`, q),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s ("status")`, quoteIdentByDriver("postgres", "idx_"+table+"_status"), q),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s ("created_at")`, quoteIdentByDriver("postgres", "idx_"+table+"_created_at"), q),
+		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s ("status")`, dbutil.QuoteIdent("postgres", "idx_"+table+"_status"), q),
+		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s ("created_at")`, dbutil.QuoteIdent("postgres", "idx_"+table+"_created_at"), q),
 	}
 }
 
 func insertRowsSQL(driver, table string, cols []string, rowCount int) string {
 	var sb strings.Builder
 	sb.WriteString("INSERT INTO ")
-	sb.WriteString(quoteIdentByDriver(driver, table))
+	sb.WriteString(dbutil.QuoteIdent(driver, table))
 	sb.WriteString(" (")
 	for i, col := range cols {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(quoteIdentByDriver(driver, col))
+		sb.WriteString(dbutil.QuoteIdent(driver, col))
 	}
 	sb.WriteString(") VALUES ")
 	n := 1
@@ -736,7 +632,7 @@ func insertRowsSQL(driver, table string, cols []string, rowCount int) string {
 			if j > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString(placeholder(driver, n))
+			sb.WriteString(dbutil.Placeholder(driver, n))
 			n++
 		}
 		sb.WriteString(")")

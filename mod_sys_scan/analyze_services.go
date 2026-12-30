@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"oputils/common/fileutil"
 )
 
 func argFlagValues(args []string, flags ...string) []string {
@@ -150,7 +152,7 @@ func analyzeRedis(svc *Service, p *ProcInstance) {
 			switch key {
 			case "include":
 				inc := resolveServicePath(val, p, confDir)
-				if inc != "" && fileExists(inc) {
+				if inc != "" && fileutil.IsFile(inc) {
 					addConf(inc)
 					parseConf(inc, depth+1)
 				}
@@ -193,7 +195,7 @@ func analyzeMySQL(svc *Service, p *ProcInstance) {
 		"/etc/mysql/mysql.conf.d/mysqld.cnf",
 		"/etc/mysql/mariadb.conf.d/50-server.cnf",
 	} {
-		if fileExists(cand) {
+		if fileutil.IsFile(cand) {
 			addConf(cand)
 		}
 	}
@@ -280,10 +282,10 @@ func analyzePostgres(svc *Service, p *ProcInstance) {
 	if dataDir != "" {
 		addServicePathResource(svc, p, dataDir, "数据目录", false, "postgres -D 数据目录", "")
 		resolved := resolveServicePath(dataDir, p, "")
-		if resolved != "" && dirExists(resolved) {
+		if resolved != "" && fileutil.IsDir(resolved) {
 			for _, name := range []string{"postgresql.conf", "pg_hba.conf", "pg_ident.conf"} {
 				fp := filepath.Join(resolved, name)
-				if fileExists(fp) {
+				if fileutil.IsFile(fp) {
 					svc.addResource(Resource{Path: fp, Kind: "配置文件", Pack: true, Note: "postgres 配置"})
 				}
 			}
@@ -292,11 +294,6 @@ func analyzePostgres(svc *Service, p *ProcInstance) {
 	if configFile != "" {
 		addServicePathResource(svc, p, configFile, "配置文件", true, "postgres --config-file", "")
 	}
-}
-
-func dirExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
 }
 
 func analyzeMongo(svc *Service, p *ProcInstance) {

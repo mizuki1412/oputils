@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"oputils/common/fileutil"
 )
 
 type dockerInspectJSON struct {
@@ -359,7 +361,7 @@ func analyzeDockerContainer(c *DockerContainer) {
 			path = filepath.Join(c.ComposeWorkingDir, path)
 		}
 		note := "com.docker.compose.project.config_files"
-		if fileExists(path) {
+		if fileutil.IsFile(path) {
 			c.addResource(Resource{Path: path, Kind: "Docker Compose 配置", Pack: true, Note: note})
 		} else {
 			c.addResource(Resource{Path: path, Kind: "Docker Compose 配置", Pack: false, Note: note + "；路径不存在或无法访问"})
@@ -367,10 +369,10 @@ func analyzeDockerContainer(c *DockerContainer) {
 	}
 	if c.ComposeWorkingDir != "" {
 		envFile := filepath.Join(c.ComposeWorkingDir, ".env")
-		if fileExists(envFile) {
+		if fileutil.IsFile(envFile) {
 			c.addResource(Resource{Path: envFile, Kind: "Docker 环境文件", Pack: true, Note: "Compose 项目 .env"})
 		}
-		if dirExists(c.ComposeWorkingDir) {
+		if fileutil.IsDir(c.ComposeWorkingDir) {
 			c.addResource(Resource{Path: c.ComposeWorkingDir, Kind: "Compose 工作目录", Pack: false, IsDir: true, Note: "compose 项目目录，按需备份"})
 		}
 	}
@@ -389,7 +391,7 @@ func analyzeDockerContainer(c *DockerContainer) {
 			if !m.RW {
 				note += "；只读"
 			}
-			exists := dirExists(src) || fileExists(src)
+			exists := fileutil.IsDir(src) || fileutil.IsFile(src)
 			if !exists {
 				note += "；路径不存在或无法访问"
 			}
@@ -398,7 +400,7 @@ func analyzeDockerContainer(c *DockerContainer) {
 				Kind:  "Docker 数据卷",
 				Note:  note,
 				Pack:  false,
-				IsDir: dirExists(src),
+				IsDir: fileutil.IsDir(src),
 			})
 		}
 	}

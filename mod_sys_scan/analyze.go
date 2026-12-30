@@ -11,14 +11,10 @@ import (
 	"sort"
 	"strings"
 	"time"
-)
 
-func samePath(a, b string) bool {
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
+	"oputils/common/fileutil"
+	"oputils/common/netutil"
+)
 
 func (s *Service) addResource(r Resource) {
 	addResourceTo(&s.Resources, r)
@@ -38,7 +34,7 @@ func addResourceTo(list *[]Resource, r Resource) {
 		return
 	}
 	for i := range *list {
-		if samePath((*list)[i].Path, r.Path) {
+		if fileutil.SamePath((*list)[i].Path, r.Path) {
 			if r.Pack {
 				(*list)[i].Pack = true
 			}
@@ -470,9 +466,9 @@ func verifyEndpoints(eps []Endpoint, remotes []RemoteConn) {
 			if !strings.HasPrefix(r.Proto, "tcp") || r.Port != ep.Port {
 				continue
 			}
-			rip := normalizeIP(r.IP)
+			rip := netutil.NormalizeIP(r.IP)
 			for _, ip := range ips {
-				if normalizeIP(ip) == rip {
+				if netutil.NormalizeIP(ip) == rip {
 					exact = true
 					break
 				}
@@ -493,13 +489,6 @@ func verifyEndpoints(eps []Endpoint, remotes []RemoteConn) {
 			ep.Verified = "未发现存活连接"
 		}
 	}
-}
-
-func normalizeIP(ip string) string {
-	if p := net.ParseIP(strings.TrimSpace(ip)); p != nil {
-		return p.String()
-	}
-	return strings.TrimSpace(ip)
 }
 
 func resourceKindOrder(kind string) int {

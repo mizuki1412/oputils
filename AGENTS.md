@@ -27,7 +27,14 @@
   - `mod_uploader/`：gin 流式上传服务（`POST /upload`）与流式上传客户端；nginx 反向代理样例在同目录 `nginx_upload.conf`。
   - `mod_sys_scan/`：`sys-scan` 系统扫描（Linux/Windows）：监听业务程序与端口（netstat，Linux 无 netstat 时回退 `/proc/net`）、系统信息、定时任务、开机启动项、nginx/java/tomcat/redis/mysql/postgres/mongo 资源与配置端点分析（含 JAR 拆包、存活 TCP 连接印证）、Linux Docker 容器配置（`docker ps` + `docker inspect` 还原容器配置/端口/挂载/环境变量/Compose 信息，Windows 不采集）、Markdown 报告与按报告“打包资源清单”打 tar.gz。OS 采集用 `scan_linux.go`/`scan_windows.go`、`docker_linux.go`/`docker_windows.go` 构建标签隔离，解析/分析/打包为公共代码便于单测。
   - `cmd/code_line.go`：自包含工具（代码行统计）。
-- 测试位置：`mod_sys_scan/*_test.go`（netstat/proc 解析、cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）、`mod_waster/db_test.go`（数据库配置解析）。
+- `common/` 是跨子命令的运维能力层，依赖方向为 `cmd → mod_* → common/* → go-frame/标准库/第三方库`，`common` 不得反向 import `cmd`/`mod_*`：
+  - `common/platform`：平台适配（root/管理员判断、当前用户、Linux uid→用户名、Windows 控制台输出解码、PowerShell 执行、Toolhelp 进程名快照）。
+  - `common/sysinfo`：主机信息采集与实时内存/CPU 读取（封装 gopsutil/v4，供 sys-scan 报告与 waster 增压循环共用）。
+  - `common/netutil`：netstat/`/proc/net` 的监听端口与连接解析、地址/端口/主机校验、IP 规范化、`ListenPort`/`RemoteConn` 类型。
+  - `common/fileutil`：文件名安全、路径包含判断、文件/目录判断、按行拆分。
+  - `common/dbutil`：数据库连接配置与校验、MySQL/Postgres DSN、标识符引用与占位符（`mod_waster` 的 `DBConn` 是 `dbutil.Conn` 别名）。
+  - `common/format`：字节数、百分比、运行时长格式化。
+- 测试位置：`common/netutil/netstat_test.go`（netstat/proc 解析与地址校验）、`common/dbutil/dbutil_test.go`（连接校验与 DSN）、`mod_sys_scan/*_test.go`（cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）、`mod_waster/db_test.go`（数据库配置解析）。
 - flag 读取链路：Cobra flag → go-frame 在 Run 前 `viper.BindPFlags` → `configkit.GetString/GetInt("同名flag")`。名字必须一致，默认值也常在 cmd 和 mod 各写一遍：
 
   ```go
@@ -43,12 +50,13 @@
 ## 约定与边界
 
 - 代码要同时能编译 Windows 和 Linux（服务器运行 Linux）；不要引入只有单平台能编译的依赖/系统调用。`sys-scan` 的 Linux 采集依赖 `/proc`、`netstat`、systemd/cron 文件与 `docker` CLI（`docker ps`/`docker inspect`），Windows 采集依赖 `netstat -ano`、PowerShell、`reg query`，均按 OS 构建标签隔离或仅在运行时调用；Windows 明确不采集 Docker。
+- 通用能力先放 `common/` 对应子包，`mod_*` 只保留业务编排，且 `mod_*` 之间不互相 import；平台差异用 `_linux.go`/`_windows.go` 构建标签隔离。第三方库尽量收敛到 common（如 gopsutil 只在 `common/sysinfo` 使用，gin 只在 `mod_uploader` 使用）。
 - 大文件路径必须保持流式：客户端用 `io.Pipe` + multipart，服务端用 `MultipartReader` 直写磁盘；不要改成 `io.ReadAll` 或临时文件中转。
 - 日志、注释、用户可见文案用中文；只写解释“为什么”的短注释。
 - 日志统一用 go-frame 的 `logkit`，不要引标准库 `log`；`logkit.Info` 等的 `args` 是 slog 键值对，多参数先用 `fmt.Sprintf` 拼成单条 msg 再传（写文件需配 `logger.path`）。
 - 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`mod_sys_scan/`）。
 - 命令、flag、行为变化同步更新 `README.md`（用户文档）。
-- go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.1.0`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
+- go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.1.1`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
 - `go.mod` 声明 Go 1.27.0，用旧工具链会构建失败。
 
 ## 完成前验证
@@ -60,7 +68,7 @@
 
 ## 陷阱
 
-- `go.work` / `go.work.sum` 已被删除且在 `.gitignore` 里；不要重建指向本地 go-frame 的 workspace，否则会绕过 v1.1.0。
+- `go.work` / `go.work.sum` 已被删除且在 `.gitignore` 里；不要重建指向本地 go-frame 的 workspace，否则会绕过 v1.1.1。
 - `cmd/tcp_con.go`（`TcpConCmd`）和 `cmd/test0.go`（`Test`）没有在 `main.go` 注册，是遗留/未接线代码；改了也不会出现在二进制里。
 - `cmd/test0.go` 硬编码 `D:/ycj/doris-data`，属于临时脚本，不要当生产功能。
 - `waster` 自动增压只在 `--cpu` 和 `--mem` 都不传时启用；只传一个，另一个不会自动补。`--mem` 单位是 MB。README 里的 `--core` 示例是过时的（没有这个 flag）。

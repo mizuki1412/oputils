@@ -1,11 +1,11 @@
 package mod_sys_scan
 
 import (
-	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"oputils/common/netutil"
 )
 
 // splitArgs 按空白切分命令行，支持单双引号（windows 下保留路径中的反斜杠）
@@ -312,7 +312,7 @@ func primaryArg(args []string, exe string) string {
 		if a == "" || a == exe || a == pathBase(exe) {
 			continue
 		}
-		if strings.HasPrefix(a, "-") || isAllDigits(a) {
+		if strings.HasPrefix(a, "-") || netutil.IsAllDigits(a) {
 			continue
 		}
 		// nginx 等会改写进程标题，整条命令带空格和具体特征，跳过
@@ -375,16 +375,4 @@ func addWarning(list *[]string, msg string) {
 		}
 	}
 	*list = append(*list, msg)
-}
-
-func currentUserName() string {
-	if u, err := user.Current(); err == nil && u.Username != "" {
-		return u.Username
-	}
-	for _, k := range []string{"USER", "USERNAME", "LOGNAME"} {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-	}
-	return "?"
 }

@@ -1,6 +1,7 @@
-package mod_sys_scan
+package sysinfo
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"sort"
@@ -13,11 +14,21 @@ import (
 	"github.com/shirou/gopsutil/v4/mem"
 )
 
-func collectSystemInfo(warnings *[]string) SystemInfo {
+// MemoryStat 实时内存统计。
+type MemoryStat struct {
+	Total       uint64
+	Available   uint64
+	Used        uint64
+	UsedPercent float64
+}
+
+// Collect 采集主机基本信息；单项失败写入 warnings 后继续。
+func Collect() (SystemInfo, []string) {
+	var warnings []string
 	var si SystemInfo
 	info, err := host.Info()
 	if err != nil {
-		addWarning(warnings, "读取系统信息失败: "+err.Error())
+		warnings = append(warnings, "读取系统信息失败: "+err.Error())
 	} else {
 		si.Hostname = info.Hostname
 		si.KernelVersion = info.KernelVersion
@@ -56,7 +67,7 @@ func collectSystemInfo(warnings *[]string) SystemInfo {
 		si.MemAvailable = mi.Available
 		si.MemPercent = mi.UsedPercent
 	} else {
-		addWarning(warnings, "读取内存信息失败: "+err.Error())
+		warnings = append(warnings, "读取内存信息失败: "+err.Error())
 	}
 	if sw, err := mem.SwapMemory(); err == nil {
 		si.SwapTotal = sw.Total
@@ -64,8 +75,34 @@ func collectSystemInfo(warnings *[]string) SystemInfo {
 	}
 
 	si.LoadAvg = platformLoadAvg()
-	si.Disks = collectDisks(warnings)
-	return si
+	si.Disks = collectDisks(&warnings)
+	return si, warnings
+}
+
+// Memory 读取当前内存使用情况（与 Collect 同一口径）。
+func Memory() (MemoryStat, error) {
+	info, err := mem.VirtualMemory()
+	if err != nil {
+		return MemoryStat{}, err
+	}
+	return MemoryStat{
+		Total:       info.Total,
+		Available:   info.Available,
+		Used:        info.Used,
+		UsedPercent: info.UsedPercent,
+	}, nil
+}
+
+// CPUPercent 采样 interval 时间内的总 CPU 使用率。
+func CPUPercent(interval time.Duration) (float64, error) {
+	pct, err := cpu.Percent(interval, false)
+	if err != nil {
+		return 0, err
+	}
+	if len(pct) == 0 {
+		return 0, errors.New("cpu.Percent 未返回数据")
+	}
+	return pct[0], nil
 }
 
 var pseudoFSTypes = map[string]bool{
@@ -81,7 +118,7 @@ var pseudoFSTypes = map[string]bool{
 func collectDisks(warnings *[]string) []DiskInfo {
 	parts, err := disk.Partitions(false)
 	if err != nil {
-		addWarning(warnings, "读取磁盘分区失败: "+err.Error())
+		*warnings = append(*warnings, "读取磁盘分区失败: "+err.Error())
 	}
 	seen := map[string]bool{}
 	var disks []DiskInfo

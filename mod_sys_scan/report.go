@@ -7,6 +7,10 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"oputils/common/fileutil"
+	"oputils/common/format"
+	"oputils/common/netutil"
 )
 
 const packSectionHeading = "## 打包资源清单"
@@ -89,15 +93,15 @@ func renderSystemInfo(b *strings.Builder, s SystemInfo) {
 		core = fmt.Sprintf("%d 逻辑线程", s.CPULogical)
 	}
 	row("CPU 核心", core)
-	row("CPU 当前使用率", formatPercent(s.CPUPercent))
+	row("CPU 当前使用率", format.Percent(s.CPUPercent))
 	row("内存", fmt.Sprintf("已用 %s / 总计 %s（%s），可用 %s",
-		humanBytes(s.MemUsed), humanBytes(s.MemTotal), formatPercent(s.MemPercent), humanBytes(s.MemAvailable)))
+		format.Bytes(s.MemUsed), format.Bytes(s.MemTotal), format.Percent(s.MemPercent), format.Bytes(s.MemAvailable)))
 	if s.SwapTotal > 0 {
-		row("Swap", fmt.Sprintf("已用 %s / 总计 %s", humanBytes(s.SwapUsed), humanBytes(s.SwapTotal)))
+		row("Swap", fmt.Sprintf("已用 %s / 总计 %s", format.Bytes(s.SwapUsed), format.Bytes(s.SwapTotal)))
 	} else {
 		row("Swap", "未启用")
 	}
-	row("系统运行时间", formatUptime(s.UptimeSeconds))
+	row("系统运行时间", format.Uptime(s.UptimeSeconds))
 	if s.LoadAvg != "" {
 		row("系统负载", s.LoadAvg)
 	}
@@ -111,7 +115,7 @@ func renderSystemInfo(b *strings.Builder, s SystemInfo) {
 	for _, d := range s.Disks {
 		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s |\n",
 			mdTableEscape(d.Mount), mdTableEscape(orDash(d.Device)), mdTableEscape(orDash(d.FSType)),
-			humanBytes(d.Total), humanBytes(d.Used), humanBytes(d.Free), formatPercent(d.UsedPercent))
+			format.Bytes(d.Total), format.Bytes(d.Used), format.Bytes(d.Free), format.Percent(d.UsedPercent))
 	}
 }
 
@@ -234,7 +238,7 @@ func renderEndpointTable(b *strings.Builder, eps []Endpoint, withVerified bool) 
 	for _, ep := range eps {
 		target := ep.Host
 		if ep.Port != "" {
-			target = joinHostPort(ep.Host, ep.Port)
+			target = netutil.JoinHostPort(ep.Host, ep.Port)
 		}
 		sources := strings.Join(ep.Sources, "<br>")
 		if withVerified {
@@ -603,7 +607,7 @@ func pruneResourcePaths(paths []string) []string {
 	for _, it := range items {
 		covered := false
 		for _, d := range keptDirs {
-			if pathWithin(it.path, d) {
+			if fileutil.PathWithin(it.path, d) {
 				covered = true
 				break
 			}
@@ -618,59 +622,6 @@ func pruneResourcePaths(paths []string) []string {
 	}
 	sort.Strings(kept)
 	return kept
-}
-
-func pathWithin(p, dir string) bool {
-	rel, err := filepath.Rel(dir, p)
-	if err != nil || rel == "." || filepath.IsAbs(rel) {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func humanBytes(n uint64) string {
-	switch {
-	case n >= 1<<40:
-		return fmt.Sprintf("%.2f TB", float64(n)/float64(1<<40))
-	case n >= 1<<30:
-		return fmt.Sprintf("%.2f GB", float64(n)/float64(1<<30))
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/float64(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(n)/float64(1<<10))
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
-}
-
-func formatPercent(f float64) string {
-	return fmt.Sprintf("%.2f%%", f)
-}
-
-func formatUptime(sec uint64) string {
-	if sec == 0 {
-		return "-"
-	}
-	days := sec / 86400
-	sec %= 86400
-	hours := sec / 3600
-	sec %= 3600
-	mins := sec / 60
-	sec %= 60
-	var parts []string
-	if days > 0 {
-		parts = append(parts, fmt.Sprintf("%d 天", days))
-	}
-	if hours > 0 {
-		parts = append(parts, fmt.Sprintf("%d 小时", hours))
-	}
-	if mins > 0 {
-		parts = append(parts, fmt.Sprintf("%d 分钟", mins))
-	}
-	if len(parts) == 0 {
-		parts = append(parts, fmt.Sprintf("%d 秒", sec))
-	}
-	return strings.Join(parts, " ")
 }
 
 func orDash(s string) string {

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"oputils/common/fileutil"
 )
 
 type ngxToken struct {
@@ -126,11 +128,6 @@ func nginxConfigArgHint(p *ProcInstance) string {
 	return nginxOptionValue(p, "-c") + "|" + nginxOptionValue(p, "-p")
 }
 
-func fileExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
-}
-
 func findNginxConfig(p *ProcInstance) (confPath, prefix, exeDir string) {
 	if p.Exe != "" && p.Exe != "?" {
 		exeDir = filepath.Dir(p.Exe)
@@ -154,7 +151,7 @@ func findNginxConfig(p *ProcInstance) (confPath, prefix, exeDir string) {
 			if !filepath.IsAbs(cand) {
 				cand = filepath.Join(base, cand)
 			}
-			if fileExists(cand) {
+			if fileutil.IsFile(cand) {
 				confPath = filepath.Clean(cand)
 				break
 			}
@@ -167,7 +164,7 @@ func findNginxConfig(p *ProcInstance) (confPath, prefix, exeDir string) {
 			}
 		}
 	}
-	if confPath == "" || !fileExists(confPath) {
+	if confPath == "" || !fileutil.IsFile(confPath) {
 		var cands []string
 		if prefix != "" {
 			cands = append(cands, filepath.Join(prefix, "conf", "nginx.conf"))
@@ -185,7 +182,7 @@ func findNginxConfig(p *ProcInstance) (confPath, prefix, exeDir string) {
 		found := ""
 		for _, c := range cands {
 			c = filepath.Clean(c)
-			if fileExists(c) {
+			if fileutil.IsFile(c) {
 				found = c
 				break
 			}

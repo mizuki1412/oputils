@@ -3,13 +3,14 @@ package mod_sys_scan
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"oputils/common/netutil"
 )
 
 type kvPair struct {
@@ -32,7 +33,6 @@ var (
 	jdbcRe      = regexp.MustCompile(`(?i)\bjdbc:[a-z0-9+_.-]+:[^\s"'<>]+`)
 	urlSchemeRe = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]{1,15})://([^\s"'<>]+)`)
 	winDriveRe  = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	hostnameRe  = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$`)
 	segmentESRe = regexp.MustCompile(`(^|[._-])es([._-]|$)`)
 	segmentDMRe = regexp.MustCompile(`(^|[._-])dm([._-]|$)`)
 	segmentZKRe = regexp.MustCompile(`(^|[._-])zk([._-]|$)`)
@@ -167,7 +167,7 @@ func findingsFromKV(kvs []kvPair, source string) configFindings {
 			}
 		}
 
-		if isHostKey(lowerKey) && validHost(val) {
+		if isHostKey(lowerKey) && netutil.ValidHost(val) {
 			base := ""
 			if lowerKey == "host" {
 				base = ""
@@ -181,7 +181,7 @@ func findingsFromKV(kvs []kvPair, source string) configFindings {
 				portKey = base + ".port"
 			}
 			port := ""
-			if pv, ok := lowerMap[portKey]; ok && isAllDigits(strings.TrimSpace(pv)) {
+			if pv, ok := lowerMap[portKey]; ok && netutil.IsAllDigits(strings.TrimSpace(pv)) {
 				port = strings.TrimSpace(pv)
 			}
 			if port == "" {
@@ -370,7 +370,7 @@ func parseHostPortStrict(s string) (string, string, bool) {
 			return "", "", false
 		}
 	}
-	if !isValidPort(port) || !validHost(host) {
+	if !netutil.IsValidPort(port) || !netutil.ValidHost(host) {
 		return "", "", false
 	}
 	return host, port, true
@@ -392,48 +392,22 @@ func parseHostPortWithDefault(s, defaultPort string) (string, string, bool) {
 		if strings.HasPrefix(rest, ":") {
 			port = rest[1:]
 		}
-		if !validHost(host) || (port != "" && !isValidPort(port)) {
+		if !netutil.ValidHost(host) || (port != "" && !netutil.IsValidPort(port)) {
 			return "", "", false
 		}
 		return host, port, true
 	}
 	if i := strings.LastIndex(s, ":"); i > 0 && strings.Count(s, ":") == 1 {
 		host, port := s[:i], s[i+1:]
-		if !validHost(host) || !isValidPort(port) {
+		if !netutil.ValidHost(host) || !netutil.IsValidPort(port) {
 			return "", "", false
 		}
 		return host, port, true
 	}
-	if !validHost(s) {
+	if !netutil.ValidHost(s) {
 		return "", "", false
 	}
 	return s, defaultPort, true
-}
-
-func isValidPort(p string) bool {
-	if !isAllDigits(p) {
-		return false
-	}
-	n, err := strconv.Atoi(p)
-	return err == nil && n >= 1 && n <= 65535
-}
-
-func validHost(host string) bool {
-	host = strings.TrimSpace(host)
-	if host == "" || len(host) > 253 {
-		return false
-	}
-	if strings.ContainsAny(host, " \t\r\n$%{}*;,\"'/\\") {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return !ip.IsUnspecified()
-	}
-	if strings.Trim(host, "0123456789.") == "" {
-		// 全数字和点但不是合法 IP
-		return false
-	}
-	return hostnameRe.MatchString(host)
 }
 
 func isNoiseHost(host string) bool {
@@ -503,7 +477,7 @@ func parseURLMatch(rawScheme, rest, key, source string) *Endpoint {
 	} else {
 		host = authority
 	}
-	if host == "" || (port != "" && !isValidPort(port)) || !validHost(host) || isNoiseHost(host) {
+	if host == "" || (port != "" && !netutil.IsValidPort(port)) || !netutil.ValidHost(host) || isNoiseHost(host) {
 		return nil
 	}
 	if i := strings.IndexByte(pathPart, '?'); i >= 0 {
@@ -555,7 +529,7 @@ func parseJDBCURL(raw, key, source string) []Endpoint {
 				if len(parts) == 3 {
 					detail = parts[2]
 				}
-				if validHost(host) && isValidPort(port) {
+				if netutil.ValidHost(host) && netutil.IsValidPort(port) {
 					return []Endpoint{{
 						Kind: "数据库", Name: "oracle", Host: strings.ToLower(host), Port: port,
 						Detail: truncateRunes(detail, 80), Sources: []string{sourceWithKey(source, key)},

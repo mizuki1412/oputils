@@ -7,13 +7,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mizuki1412/go-frame/pkg/class"
 	"github.com/mizuki1412/go-frame/pkg/library/c"
 	"github.com/mizuki1412/go-frame/pkg/library/filekit"
 	"github.com/mizuki1412/go-frame/pkg/service/configkit"
 	"github.com/mizuki1412/go-frame/pkg/service/logkit"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/mem"
+	"oputils/common/format"
+	"oputils/common/sysinfo"
 )
 
 // 自动增压目标：内存使用率不低于 autoMemPercent，cpu 使用率不低于 autoCPUPercent。
@@ -97,14 +96,14 @@ func Run() {
 			//}
 		}
 	}
-	percent, _ := cpu.Percent(time.Second, false)
-	memInfo, _ := mem.VirtualMemory()
+	pct, cpuErr := sysinfo.CPUPercent(time.Second)
+	memInfo, memErr := sysinfo.Memory()
 	cpuStr, memStr := "?", "?"
-	if len(percent) > 0 {
-		cpuStr = formatPercent(percent[0])
+	if cpuErr == nil {
+		cpuStr = format.Number(pct)
 	}
-	if memInfo != nil {
-		memStr = formatPercent(memInfo.UsedPercent)
+	if memErr == nil {
+		memStr = format.Number(memInfo.UsedPercent)
 	}
 	logkit.Info(fmt.Sprintf("cpu%%: %s, mem%%: %s", cpuStr, memStr))
 }
@@ -128,7 +127,7 @@ func boostMemory() {
 
 // rebalanceMemory 周期校准内存：可用内存过低时释放占用，否则按需补到目标。
 func rebalanceMemory() {
-	info, err := mem.VirtualMemory()
+	info, err := sysinfo.Memory()
 	if err != nil {
 		logkit.Info(fmt.Sprintf("读取内存使用率失败: %v", err))
 		return
@@ -155,7 +154,7 @@ func heldMemoryBytes() uint64 {
 
 // topUpMemory 按当前使用率补量，返回本次分配的字节数；已达标则返回 0。
 func topUpMemory() uint64 {
-	info, err := mem.VirtualMemory()
+	info, err := sysinfo.Memory()
 	if err != nil {
 		logkit.Info(fmt.Sprintf("读取内存使用率失败: %v", err))
 		return 0
@@ -165,7 +164,7 @@ func topUpMemory() uint64 {
 		return 0
 	}
 	allocateMemory(need)
-	logkit.Info(fmt.Sprintf("内存增压: 当前 %s%%, 分配 %d MB", formatPercent(info.UsedPercent), need/1024/1024))
+	logkit.Info(fmt.Sprintf("内存增压: 当前 %s%%, 分配 %d MB", format.Number(info.UsedPercent), need/1024/1024))
 	return need
 }
 
@@ -202,14 +201,14 @@ func boostCPU() {
 
 // adjustCPUDuty 采样当前使用率并更新每核忙的比例。
 func adjustCPUDuty() {
-	pct, err := cpu.Percent(time.Second, false)
-	if err != nil || len(pct) == 0 {
+	pct, err := sysinfo.CPUPercent(time.Second)
+	if err != nil {
 		logkit.Info(fmt.Sprintf("读取cpu使用率失败: %v", err))
 		return
 	}
-	duty := int64(math.Round(nextCPUDuty(pct[0], float64(cpuDutyPercent.Load()))))
+	duty := int64(math.Round(nextCPUDuty(pct, float64(cpuDutyPercent.Load()))))
 	if cpuDutyPercent.Swap(duty) != duty {
-		logkit.Info(fmt.Sprintf("cpu校准: 当前 %s%%, 每核占用 %d%%", formatPercent(pct[0]), duty))
+		logkit.Info(fmt.Sprintf("cpu校准: 当前 %s%%, 每核占用 %d%%", format.Number(pct), duty))
 	}
 }
 
@@ -244,10 +243,6 @@ func burnFor(d time.Duration) {
 		// 空循环可能会被优化
 		_ = math.Sqrt(float64(time.Now().UnixNano()))
 	}
-}
-
-func formatPercent(f float64) string {
-	return class.NewDecimal(f).Round(2).Decimal.String()
 }
 
 var memoryHog [][]byte

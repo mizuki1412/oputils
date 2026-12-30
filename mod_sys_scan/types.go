@@ -1,6 +1,11 @@
 package mod_sys_scan
 
-import "time"
+import (
+	"time"
+
+	"oputils/common/netutil"
+	"oputils/common/sysinfo"
+)
 
 const (
 	CategoryBusiness = "业务"
@@ -37,35 +42,10 @@ type Report struct {
 	PackPaths        []string
 }
 
-// SystemInfo 系统基本信息
-type SystemInfo struct {
-	OSName        string
-	KernelVersion string
-	Hostname      string
-	CPUModel      string
-	CPUPhysical   int
-	CPULogical    int
-	CPUPercent    float64
-	MemTotal      uint64
-	MemUsed       uint64
-	MemAvailable  uint64
-	MemPercent    float64
-	SwapTotal     uint64
-	SwapUsed      uint64
-	UptimeSeconds uint64
-	LoadAvg       string
-	Disks         []DiskInfo
-}
+// SystemInfo 系统基本信息（定义在 common/sysinfo）
+type SystemInfo = sysinfo.SystemInfo
 
-type DiskInfo struct {
-	Device      string
-	Mount       string
-	FSType      string
-	Total       uint64
-	Used        uint64
-	Free        uint64
-	UsedPercent float64
-}
+type DiskInfo = sysinfo.DiskInfo
 
 // Service 按程序归类的服务（同一程序的多个进程合并展示，分析结果在组内共享）
 type Service struct {
@@ -91,19 +71,10 @@ type ProcInstance struct {
 	Remotes  []RemoteConn
 }
 
-type ListenPort struct {
-	Proto string
-	Addr  string
-	Port  string
-}
+// ListenPort / RemoteConn 定义在 common/netutil
+type ListenPort = netutil.ListenPort
 
-type RemoteConn struct {
-	Proto string
-	Addr  string
-	State string
-	IP    string
-	Port  string
-}
+type RemoteConn = netutil.RemoteConn
 
 // Resource 程序关联的资源路径
 type Resource struct {

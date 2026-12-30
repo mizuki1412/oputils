@@ -1,14 +1,17 @@
-package mod_sys_scan
+package netutil
 
 import (
 	"encoding/hex"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
-// splitAddrPort 解析 "0.0.0.0:80"、"[::]:80"、":::80" 形式的地址，返回主机与端口（端口非数字时为空）
-func splitAddrPort(addr string) (host, port string) {
+var hostnameRe = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$`)
+
+// SplitAddrPort 解析 "0.0.0.0:80"、"[::]:80"、":::80" 形式的地址，返回主机与端口（端口非数字时为空）。
+func SplitAddrPort(addr string) (host, port string) {
 	addr = strings.TrimSpace(addr)
 	i := strings.LastIndex(addr, ":")
 	if i < 0 {
@@ -16,13 +19,14 @@ func splitAddrPort(addr string) (host, port string) {
 	}
 	host = strings.Trim(addr[:i], "[]")
 	port = addr[i+1:]
-	if !isAllDigits(port) {
+	if !IsAllDigits(port) {
 		return addr, ""
 	}
 	return host, port
 }
 
-func isAllDigits(s string) bool {
+// IsAllDigits 判断字符串是否全为数字且非空。
+func IsAllDigits(s string) bool {
 	if s == "" {
 		return false
 	}
@@ -34,13 +38,60 @@ func isAllDigits(s string) bool {
 	return true
 }
 
+// IsValidPort 判断端口字符串是否为 1-65535 的合法端口。
+func IsValidPort(p string) bool {
+	if !IsAllDigits(p) {
+		return false
+	}
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+// ValidHost 判断主机名/IP 是否可用于端点识别。
+func ValidHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if strings.ContainsAny(host, " \t\r\n$%{}*;,\"'/\\") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !ip.IsUnspecified()
+	}
+	if strings.Trim(host, "0123456789.") == "" {
+		// 全数字和点但不是合法 IP
+		return false
+	}
+	return hostnameRe.MatchString(host)
+}
+
+// NormalizeIP 规范化 IP 文本（如 IPv4 映射地址），无法解析时返回去空白后的原值。
+func NormalizeIP(ip string) string {
+	if p := net.ParseIP(strings.TrimSpace(ip)); p != nil {
+		return p.String()
+	}
+	return strings.TrimSpace(ip)
+}
+
+// JoinHostPort 拼接 host:port；重写为 net.JoinHostPort 以兼容 IPv6 加方括号，空值原样返回。
+func JoinHostPort(host, port string) string {
+	if host == "" {
+		return ""
+	}
+	if port == "" {
+		return host
+	}
+	return net.JoinHostPort(host, port)
+}
+
 func makeListenPort(proto, local string) ListenPort {
-	_, port := splitAddrPort(local)
+	_, port := SplitAddrPort(local)
 	return ListenPort{Proto: proto, Addr: local, Port: port}
 }
 
 func makeRemoteConn(proto, remote, state string) RemoteConn {
-	host, port := splitAddrPort(remote)
+	host, port := SplitAddrPort(remote)
 	return RemoteConn{Proto: proto, Addr: remote, State: state, IP: host, Port: port}
 }
 
@@ -91,8 +142,8 @@ func parseLinuxNetstatLine(fields []string) (pid int, proto, local, remote, stat
 	return
 }
 
-// parseLinuxListenNetstat 解析 linux `netstat -lntpu`，按 pid 汇总监听端口
-func parseLinuxListenNetstat(out string) map[int][]ListenPort {
+// ParseLinuxListenNetstat 解析 linux `netstat -lntpu`，按 pid 汇总监听端口。
+func ParseLinuxListenNetstat(out string) map[int][]ListenPort {
 	res := map[int][]ListenPort{}
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
@@ -109,8 +160,8 @@ func parseLinuxListenNetstat(out string) map[int][]ListenPort {
 	return res
 }
 
-// parseLinuxEstablishedNetstat 解析 linux `netstat -tnp`，按 pid 汇总已建立 TCP 连接的远端地址
-func parseLinuxEstablishedNetstat(out string) map[int][]RemoteConn {
+// ParseLinuxEstablishedNetstat 解析 linux `netstat -tnp`，按 pid 汇总已建立 TCP 连接的远端地址。
+func ParseLinuxEstablishedNetstat(out string) map[int][]RemoteConn {
 	res := map[int][]RemoteConn{}
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
@@ -118,7 +169,7 @@ func parseLinuxEstablishedNetstat(out string) map[int][]RemoteConn {
 		if !ok || state != "ESTABLISHED" || !strings.HasPrefix(proto, "tcp") {
 			continue
 		}
-		if _, port := splitAddrPort(remote); port == "" {
+		if _, port := SplitAddrPort(remote); port == "" {
 			continue
 		}
 		res[pid] = append(res[pid], makeRemoteConn(proto, remote, state))
@@ -126,8 +177,8 @@ func parseLinuxEstablishedNetstat(out string) map[int][]RemoteConn {
 	return res
 }
 
-// parseWindowsNetstat 解析 windows `netstat -ano`，返回监听端口与已建立 TCP 连接
-func parseWindowsNetstat(out string) (map[int][]ListenPort, map[int][]RemoteConn) {
+// ParseWindowsNetstat 解析 windows `netstat -ano`，返回监听端口与已建立 TCP 连接。
+func ParseWindowsNetstat(out string) (map[int][]ListenPort, map[int][]RemoteConn) {
 	listen := map[int][]ListenPort{}
 	est := map[int][]RemoteConn{}
 	for _, line := range strings.Split(out, "\n") {
@@ -152,7 +203,7 @@ func parseWindowsNetstat(out string) (map[int][]ListenPort, map[int][]RemoteConn
 			if state == "LISTENING" {
 				listen[pid] = append(listen[pid], makeListenPort(proto, local))
 			} else if state == "ESTABLISHED" {
-				if _, port := splitAddrPort(foreign); port == "" {
+				if _, port := SplitAddrPort(foreign); port == "" {
 					continue
 				}
 				est[pid] = append(est[pid], makeRemoteConn(proto, foreign, state))
@@ -169,8 +220,8 @@ func parseWindowsNetstat(out string) (map[int][]ListenPort, map[int][]RemoteConn
 	return listen, est
 }
 
-// procNetEntry 是 /proc/net/{tcp,tcp6,udp,udp6} 的一行解析结果
-type procNetEntry struct {
+// ProcNetEntry 是 /proc/net/{tcp,tcp6,udp,udp6} 的一行解析结果。
+type ProcNetEntry struct {
 	Proto      string
 	LocalHost  string
 	LocalPort  string
@@ -180,9 +231,9 @@ type procNetEntry struct {
 	Inode      string
 }
 
-// parseProcNet 解析 /proc/net/tcp 等文件内容
-func parseProcNet(content, proto string, ipv6 bool) []procNetEntry {
-	var res []procNetEntry
+// ParseProcNet 解析 /proc/net/tcp 等文件内容。
+func ParseProcNet(content, proto string, ipv6 bool) []ProcNetEntry {
+	var res []ProcNetEntry
 	for _, line := range strings.Split(content, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 10 || fields[0] == "sl" {
@@ -193,7 +244,7 @@ func parseProcNet(content, proto string, ipv6 bool) []procNetEntry {
 		if localPort == "" {
 			continue
 		}
-		res = append(res, procNetEntry{
+		res = append(res, ProcNetEntry{
 			Proto:      proto,
 			LocalHost:  localHost,
 			LocalPort:  localPort,
@@ -211,7 +262,7 @@ func parseProcNetAddr(s string, ipv6 bool) (ip, port string) {
 	if i < 0 {
 		return "", ""
 	}
-	addr := formatProcNetIP(s[:i], ipv6)
+	addr := FormatProcNetIP(s[:i], ipv6)
 	portNum, err := strconv.ParseUint(s[i+1:], 16, 16)
 	if err != nil {
 		return addr, ""
@@ -219,8 +270,8 @@ func parseProcNetAddr(s string, ipv6 bool) (ip, port string) {
 	return addr, strconv.FormatUint(portNum, 10)
 }
 
-// formatProcNetIP 转换 /proc/net 中的十六进制地址（按 32 位小端存储）
-func formatProcNetIP(hexAddr string, ipv6 bool) string {
+// FormatProcNetIP 转换 /proc/net 中的十六进制地址（按 32 位小端存储）。
+func FormatProcNetIP(hexAddr string, ipv6 bool) string {
 	wantLen := 8
 	if ipv6 {
 		wantLen = 32
@@ -239,14 +290,4 @@ func formatProcNetIP(hexAddr string, ipv6 bool) string {
 		}
 	}
 	return net.IP(b).String()
-}
-
-func joinHostPort(host, port string) string {
-	if host == "" {
-		return ""
-	}
-	if port == "" {
-		return host
-	}
-	return net.JoinHostPort(host, port)
 }

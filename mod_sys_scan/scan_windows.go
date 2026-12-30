@@ -3,117 +3,17 @@
 package mod_sys_scan
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
-	"unicode/utf8"
-	"unsafe"
 
-	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/process"
-	"golang.org/x/sys/windows"
-	"golang.org/x/text/encoding/simplifiedchinese"
+	"oputils/common/netutil"
+	"oputils/common/platform"
 )
-
-func platformOSName(info *host.InfoStat) string {
-	name := strings.TrimSpace(info.Platform)
-	ver := strings.TrimSpace(info.PlatformVersion)
-	if name == "" {
-		name = "Windows"
-	}
-	if ver != "" && !strings.Contains(name, ver) {
-		name = strings.TrimSpace(name + " " + ver)
-	}
-	return name
-}
-
-func platformLoadAvg() string {
-	return ""
-}
-
-func isPrivileged() bool {
-	var sid *windows.SID
-	if err := windows.AllocateAndInitializeSid(&windows.SECURITY_NT_AUTHORITY, 2,
-		windows.SECURITY_BUILTIN_DOMAIN_RID, windows.DOMAIN_ALIAS_RID_ADMINS,
-		0, 0, 0, 0, 0, 0, &sid); err != nil {
-		return false
-	}
-	defer windows.FreeSid(sid)
-	member, err := windows.GetCurrentProcessToken().IsMember(sid)
-	return err == nil && member
-}
-
-// decodeLocal 解码 windows 控制台命令输出（中文系统常见为 GBK）
-func decodeLocal(b []byte) string {
-	s := string(b)
-	if utf8.ValidString(s) {
-		return strings.TrimPrefix(s, "\ufeff")
-	}
-	if out, err := simplifiedchinese.GBK.NewDecoder().Bytes(b); err == nil {
-		return strings.TrimPrefix(string(out), "\ufeff")
-	}
-	return s
-}
-
-func runPowerShell(script string) (string, error) {
-	full := "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; " + script
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", full)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	out := strings.TrimSpace(strings.TrimPrefix(stdout.String(), "\ufeff"))
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if out != "" {
-			return out, nil
-		}
-		return "", fmt.Errorf("%v: %s", err, msg)
-	}
-	return out, nil
-}
-
-var (
-	procNameSnapOnce sync.Once
-	procNameSnap     map[uint32]string
-)
-
-// snapshotProcNames 用 Toolhelp 快照建立 pid→进程名映射：快照不要求打开目标进程，
-// 非管理员也能拿到受保护系统进程的名字（gopsutil v4 的 Name() 改为 OpenProcess 后拿不到）。
-func snapshotProcNames() map[uint32]string {
-	procNameSnapOnce.Do(func() {
-		procNameSnap = map[uint32]string{}
-		snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-		if err != nil {
-			return
-		}
-		defer windows.CloseHandle(snap)
-		var pe windows.ProcessEntry32
-		pe.Size = uint32(unsafe.Sizeof(pe))
-		if err := windows.Process32First(snap, &pe); err != nil {
-			return
-		}
-		for {
-			if name := windows.UTF16ToString(pe.ExeFile[:]); name != "" {
-				procNameSnap[pe.ProcessID] = name
-			}
-			if err := windows.Process32Next(snap, &pe); err != nil {
-				break
-			}
-		}
-	})
-	return procNameSnap
-}
 
 // shortcut: Windows 进程工作目录/命令行依赖读 PEB，非管理员访问其他权限进程可能失败，此时字段显示为 ?
 func getProcDetail(pid int, fallbackName string) *ProcInstance {
@@ -124,7 +24,7 @@ func getProcDetail(pid int, fallbackName string) *ProcInstance {
 	}
 	if name, err := proc.Name(); err == nil && name != "" {
 		p.ProcName = name
-	} else if name := snapshotProcNames()[uint32(pid)]; name != "" {
+	} else if name := platform.SnapshotProcessNames()[uint32(pid)]; name != "" {
 		p.ProcName = name
 	}
 	if ppid, err := proc.Ppid(); err == nil {
@@ -163,7 +63,7 @@ func collectPortsAndConnections() (map[int][]ListenPort, map[int][]RemoteConn, s
 	if err != nil {
 		return map[int][]ListenPort{}, map[int][]RemoteConn{}, "执行 netstat -ano 失败: " + err.Error()
 	}
-	listen, est := parseWindowsNetstat(decodeLocal(out))
+	listen, est := netutil.ParseWindowsNetstat(platform.DecodeOutput(out))
 	return listen, est, ""
 }
 
@@ -175,7 +75,7 @@ func collectCronJobs(warnings *[]string) []CronJob {
 		`$t = (($_.Triggers | ForEach-Object { $_.CimClass.CimClassName }) -join ','); ` +
 		`[pscustomobject]@{Name=$_.TaskName; Path=$_.TaskPath; State=$_.State.ToString(); User=$_.Principal.UserId; Actions=$a; Triggers=$t} }; ` +
 		`if ($tasks -eq $null) { Write-Output '[]' } else { ConvertTo-Json -InputObject @($tasks) -Depth 3 -Compress } }`
-	out, err := runPowerShell(script)
+	out, err := platform.RunPowerShell(script)
 	if err != nil {
 		addWarning(warnings, "查询 Windows 计划任务失败: "+err.Error())
 		return nil
@@ -314,7 +214,7 @@ func queryWindowsAutoServices(warnings *[]string) []winService {
 		`$svcs = Get-CimInstance -ClassName Win32_Service -Filter "StartMode='Auto'" | Select-Object Name,DisplayName,State,PathName,StartName } ` +
 		`else { $svcs = Get-WmiObject -Class Win32_Service -Filter "StartMode='Auto'" | Select-Object Name,DisplayName,State,PathName,StartName }; ` +
 		`if ($svcs -eq $null) { Write-Output '[]' } else { ConvertTo-Json -InputObject @($svcs) -Depth 2 -Compress }`
-	out, err := runPowerShell(script)
+	out, err := platform.RunPowerShell(script)
 	if err != nil {
 		addWarning(warnings, "查询 Windows 自动服务失败: "+err.Error())
 		return nil
@@ -346,7 +246,7 @@ func collectStartupItems(warnings *[]string) []StartupItem {
 		if err != nil {
 			continue
 		}
-		for _, e := range parseRegQuery(decodeLocal(out)) {
+		for _, e := range parseRegQuery(platform.DecodeOutput(out)) {
 			if e.Name == "" {
 				continue
 			}

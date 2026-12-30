@@ -8,15 +8,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/load"
+	"oputils/common/netutil"
+	"oputils/common/platform"
 )
 
 var systemdDirs = []string{
@@ -24,51 +23,6 @@ var systemdDirs = []string{
 	"/run/systemd/system",
 	"/usr/lib/systemd/system",
 	"/lib/systemd/system",
-}
-
-func platformOSName(info *host.InfoStat) string {
-	if b, err := os.ReadFile("/etc/os-release"); err == nil {
-		for _, line := range strings.Split(string(b), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "PRETTY_NAME=") {
-				v := strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), `"'`)
-				if v != "" {
-					return v
-				}
-			}
-		}
-	}
-	name := strings.TrimSpace(info.Platform)
-	if v := strings.TrimSpace(info.PlatformVersion); v != "" {
-		name = strings.TrimSpace(name + " " + v)
-	}
-	return name
-}
-
-func platformLoadAvg() string {
-	avg, err := load.Avg()
-	if err != nil || avg == nil {
-		return ""
-	}
-	return fmt.Sprintf("%.2f %.2f %.2f", avg.Load1, avg.Load5, avg.Load15)
-}
-
-func isPrivileged() bool {
-	return os.Geteuid() == 0
-}
-
-var userCache = map[string]string{}
-
-func lookupUsername(uid string) string {
-	if v, ok := userCache[uid]; ok {
-		return v
-	}
-	name := uid
-	if u, err := user.LookupId(uid); err == nil && u.Username != "" {
-		name = u.Username
-	}
-	userCache[uid] = name
-	return name
 }
 
 func getProcDetail(pid int, _ string) *ProcInstance {
@@ -84,7 +38,7 @@ func getProcDetail(pid int, _ string) *ProcInstance {
 				fields := strings.Fields(strings.TrimPrefix(line, "Uid:"))
 				if len(fields) > 0 {
 					p.UID = fields[0]
-					p.User = lookupUsername(fields[0])
+					p.User = platform.LookupUsername(fields[0])
 				}
 			}
 		}
@@ -125,11 +79,11 @@ func collectPortsAndConnections() (map[int][]ListenPort, map[int][]RemoteConn, s
 
 	outL, errL := exec.Command("netstat", "-lntpu").Output()
 	if errL == nil {
-		listen = parseLinuxListenNetstat(string(outL))
+		listen = netutil.ParseLinuxListenNetstat(string(outL))
 	}
 	outE, errE := exec.Command("netstat", "-tnp").Output()
 	if errE == nil {
-		est = parseLinuxEstablishedNetstat(string(outE))
+		est = netutil.ParseLinuxEstablishedNetstat(string(outE))
 	}
 	if errL != nil || errE != nil || len(listen) == 0 {
 		pListen, pEst := collectFromProcNet()
@@ -167,14 +121,14 @@ func collectFromProcNet() (map[int][]ListenPort, map[int][]RemoteConn) {
 	}
 	listen := map[int][]ListenPort{}
 	est := map[int][]RemoteConn{}
-	var entries []procNetEntry
+	var entries []netutil.ProcNetEntry
 	wanted := map[string]bool{}
 	for _, sp := range specs {
 		b, err := os.ReadFile(sp.path)
 		if err != nil {
 			continue
 		}
-		for _, e := range parseProcNet(string(b), sp.proto, sp.ipv6) {
+		for _, e := range netutil.ParseProcNet(string(b), sp.proto, sp.ipv6) {
 			if e.Inode == "" || e.Inode == "0" || e.LocalHost == "" {
 				continue
 			}
@@ -193,17 +147,17 @@ func collectFromProcNet() (map[int][]ListenPort, map[int][]RemoteConn) {
 		}
 		switch {
 		case strings.HasPrefix(e.Proto, "tcp") && e.State == "0A":
-			listen[pid] = append(listen[pid], ListenPort{Proto: e.Proto, Addr: joinHostPort(e.LocalHost, e.LocalPort), Port: e.LocalPort})
+			listen[pid] = append(listen[pid], ListenPort{Proto: e.Proto, Addr: netutil.JoinHostPort(e.LocalHost, e.LocalPort), Port: e.LocalPort})
 		case strings.HasPrefix(e.Proto, "tcp") && e.State == "01" && e.RemoteHost != "" && e.RemotePort != "" && e.RemotePort != "0":
 			est[pid] = append(est[pid], RemoteConn{
 				Proto: e.Proto,
-				Addr:  joinHostPort(e.RemoteHost, e.RemotePort),
+				Addr:  netutil.JoinHostPort(e.RemoteHost, e.RemotePort),
 				State: "ESTABLISHED",
 				IP:    e.RemoteHost,
 				Port:  e.RemotePort,
 			})
 		case strings.HasPrefix(e.Proto, "udp") && e.State == "07" && (e.RemotePort == "" || e.RemotePort == "0"):
-			listen[pid] = append(listen[pid], ListenPort{Proto: e.Proto, Addr: joinHostPort(e.LocalHost, e.LocalPort), Port: e.LocalPort})
+			listen[pid] = append(listen[pid], ListenPort{Proto: e.Proto, Addr: netutil.JoinHostPort(e.LocalHost, e.LocalPort), Port: e.LocalPort})
 		}
 	}
 	return listen, est
@@ -247,7 +201,7 @@ func mapSocketInodes(wanted map[string]bool) map[string]int {
 
 func collectCronJobs(_ *[]string) []CronJob {
 	var jobs []CronJob
-	curUser := currentUserName()
+	curUser := platform.CurrentUserName()
 	seenUsers := map[string]bool{}
 
 	if _, err := exec.LookPath("crontab"); err == nil {

@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"oputils/common/fileutil"
+	"oputils/common/format"
 )
 
 type PackResult struct {
@@ -39,7 +42,7 @@ func PackFromMarkdown(mdPath, outPath string) error {
 	}
 	fmt.Printf("打包完成: %s\n", res.Archive)
 	fmt.Printf("包含文件 %d 个、目录 %d 个、符号链接 %d 个，原始大小 %s，归档大小 %s\n",
-		res.Files, res.Dirs, res.Links, humanBytes(uint64(res.Bytes)), humanBytes(uint64(res.ArchiveSize)))
+		res.Files, res.Dirs, res.Links, format.Bytes(uint64(res.Bytes)), format.Bytes(uint64(res.ArchiveSize)))
 	for _, w := range res.Warnings {
 		fmt.Printf("提示: %s\n", w)
 	}
@@ -51,7 +54,7 @@ func parsePackPaths(mdPath string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取报告失败: %w", err)
 	}
-	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	lines := fileutil.SplitLines(string(b))
 	in := false
 	var paths []string
 	for _, raw := range lines {
@@ -84,24 +87,11 @@ func parsePackPaths(mdPath string) ([]string, error) {
 
 func defaultArchivePath() string {
 	host, _ := os.Hostname()
-	host = sanitizeFileName(host)
+	host = fileutil.SanitizeFileName(host)
 	if host == "" {
 		host = "localhost"
 	}
 	return fmt.Sprintf("sys-scan-%s-%s.tar.gz", host, time.Now().Format("20060102-150405"))
-}
-
-func sanitizeFileName(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch r {
-		case '\\', '/', ':', '*', '?', '"', '<', '>', '|', ' ', '\t', '\n', '\r':
-			b.WriteByte('_')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return strings.Trim(b.String(), "_")
 }
 
 // PackPaths 将路径列表（文件或目录，目录递归）打包为 tar.gz
@@ -162,7 +152,7 @@ func PackPaths(paths []string, outPath string) (*PackResult, error) {
 	for _, e := range entries {
 		covered := false
 		for _, d := range keptDirs {
-			if pathWithin(e.abs, d.abs) {
+			if fileutil.PathWithin(e.abs, d.abs) {
 				covered = true
 				break
 			}

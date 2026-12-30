@@ -7,6 +7,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"oputils/common/platform"
+	"oputils/common/sysinfo"
 )
 
 // Scan 汇总系统信息、监听服务、定时任务与开机启动项，并分析业务程序资源
@@ -17,13 +20,17 @@ func Scan() *Report {
 		GOARCH:      runtime.GOARCH,
 	}
 	rep.Hostname, _ = os.Hostname()
-	rep.RunUser = currentUserName()
-	rep.Privileged = isPrivileged()
+	rep.RunUser = platform.CurrentUserName()
+	rep.Privileged = platform.IsPrivileged()
 	if !rep.Privileged {
 		addWarning(&rep.Warnings, "当前以普通用户权限运行，其他用户的进程端口、工作目录、可执行文件与配置文件可能无法读取，建议使用 root/管理员权限执行")
 	}
 
-	rep.System = collectSystemInfo(&rep.Warnings)
+	systemInfo, systemWarnings := sysinfo.Collect()
+	rep.System = systemInfo
+	for _, w := range systemWarnings {
+		addWarning(&rep.Warnings, w)
+	}
 	if rep.Hostname == "" {
 		rep.Hostname = rep.System.Hostname
 	}

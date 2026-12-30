@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mizuki1412/go-frame/pkg/service/configkit"
+	"oputils/common/format"
 )
 
 // RunClient 上传文件：args 为一个或多个通配符路径，如 './*.sql'
@@ -67,20 +68,6 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// humanSize 可读的字节数
-func humanSize(n float64) string {
-	switch {
-	case n >= 1024*1024*1024:
-		return fmt.Sprintf("%.2fGB", n/1024/1024/1024)
-	case n >= 1024*1024:
-		return fmt.Sprintf("%.1fMB", n/1024/1024)
-	case n >= 1024:
-		return fmt.Sprintf("%.1fKB", n/1024)
-	default:
-		return fmt.Sprintf("%.0fB", n)
-	}
-}
-
 // uploadOne 以流式multipart上传单个文件，不把整个文件读进内存；传输中每3秒输出一次进度
 func uploadOne(client *http.Client, url, path string) error {
 	file, err := os.Open(path)
@@ -120,7 +107,7 @@ func uploadOne(client *http.Client, url, path string) error {
 				if cost > 0 {
 					speed = float64(n) / 1024 / 1024 / cost
 				}
-				fmt.Printf("[进度] %s %s/%s (%.1f%%) 均速: %.1f MB/s\n", name, humanSize(float64(n)), humanSize(float64(total)), pct, speed)
+				fmt.Printf("[进度] %s %s/%s (%.1f%%) 均速: %.1f MB/s\n", name, format.Bytes(uint64(n)), format.Bytes(uint64(total)), pct, speed)
 			}
 		}
 	}()
@@ -162,6 +149,6 @@ func uploadOne(client *http.Client, url, path string) error {
 	if cost > 0 {
 		speed = float64(total) / 1024 / 1024 / cost
 	}
-	fmt.Printf("[成功] %s size: %s cost: %.2fs speed: %.2f MB/s\n", name, humanSize(float64(total)), cost, speed)
+	fmt.Printf("[成功] %s size: %s cost: %.2fs speed: %.2f MB/s\n", name, format.Bytes(uint64(total)), cost, speed)
 	return nil
 }

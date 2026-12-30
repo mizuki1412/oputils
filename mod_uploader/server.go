@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/mizuki1412/go-frame/pkg/service/configkit"
 	"github.com/mizuki1412/go-frame/pkg/service/logkit"
-	"github.com/gin-gonic/gin"
+	"oputils/common/fileutil"
 )
 
 // RunServer 启动文件接收服务：提供一个 POST /upload 接口，接收任意文件
@@ -54,7 +54,11 @@ func RunServer() {
 				_, _ = io.Copy(io.Discard, part)
 				continue
 			}
-			dst := filepath.Join(dir, safeName(part.FileName()))
+			name := fileutil.SafeBaseName(part.FileName())
+			if name == "" {
+				name = fmt.Sprintf("upload_%d.tmp", time.Now().UnixMilli())
+			}
+			dst := filepath.Join(dir, name)
 			n, err := savePart(dst, part)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "msg": "保存失败: " + err.Error()})
@@ -97,13 +101,4 @@ func savePart(dst string, part *multipart.Part) (int64, error) {
 		return 0, err
 	}
 	return n, nil
-}
-
-// safeName 防路径穿越，只保留文件名本身
-func safeName(name string) string {
-	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
-	if name == "" || name == "." || name == "/" || name == `\` {
-		return fmt.Sprintf("upload_%d.tmp", time.Now().UnixMilli())
-	}
-	return name
 }

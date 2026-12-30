@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"oputils/common/fileutil"
 )
 
 func javaMainInfo(args []string, cwd string) (jarPath, mainClass string) {
@@ -330,7 +332,7 @@ func analyzeTomcat(svc *Service, an *Analysis, base string) {
 		svc.addResource(Resource{Path: confDir, Kind: "配置目录", Pack: true, IsDir: true})
 		for _, name := range []string{"server.xml", "context.xml", "web.xml", "tomcat-users.xml", "logging.properties", "catalina.properties"} {
 			fp := filepath.Join(confDir, name)
-			if fileExists(fp) {
+			if fileutil.IsFile(fp) {
 				svc.addResource(Resource{Path: fp, Kind: "配置文件", Pack: true})
 				scanConfigFile(svc, an, fp)
 			}
@@ -365,7 +367,7 @@ func analyzeTomcat(svc *Service, an *Analysis, base string) {
 	}
 	for _, name := range []string{"setenv.sh", "setenv.bat"} {
 		fp := filepath.Join(base, "bin", name)
-		if fileExists(fp) {
+		if fileutil.IsFile(fp) {
 			svc.addResource(Resource{Path: fp, Kind: "配置文件", Pack: true})
 		}
 	}
