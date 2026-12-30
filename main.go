@@ -17,6 +17,6 @@ func main() {
 	cli.AddChildCMD(cmd.UploadServerCmd())
 	cli.AddChildCMD(cmd.UploadClientCmd())
 	cli.AddChildCMD(cmd.CodeLineCmd())
-	cli.AddChildCMD(cmd.XcCheckCmd())
+	cli.AddChildCMD(cmd.SysScanCmd())
 	cli.Execute()
 }

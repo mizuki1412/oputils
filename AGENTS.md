@@ -20,13 +20,14 @@
 ## 架构
 
 - 入口 `main.go`：用 go-frame `pkg/cli` 的 `RootCMD` → `AddChildCMD` → `Execute` 注册命令。
-- 当前注册 5 个命令：`waster`、`upload-server`、`upload-client`、`code-line`、`xc-check`。
+- 当前注册 5 个命令：`waster`、`upload-server`、`upload-client`、`code-line`、`sys-scan`（原 `xc-check` 更名并重写）。
 - 新增子命令：在 `cmd/` 写 `XxxCmd() *cobra.Command`（声明 flag，Run 里调业务），再在 `main.go` 加一行 `cli.AddChildCMD(cmd.XxxCmd())`。
 - `cmd/` 只做 CLI 壳，业务在 `mod_*`：
   - `mod_waster/`：消耗 CPU/内存/磁盘。不传 `--cpu`/`--mem` 时自动增压（内存 ≥62%、CPU ≥50%，周期自校准）；按宿主机 `/proc` 统计，无 cgroup 适配。另从 yml 的 `waster.db.conns` 读取多个数据库连接（mysql/postgres），启动时建库 `oputils`/20 张表/10 万行，之后每随机 5-10 分钟读写一次（`mod_waster/db.go`）。
   - `mod_uploader/`：gin 流式上传服务（`POST /upload`）与流式上传客户端；nginx 反向代理样例在同目录 `nginx_upload.conf`。
-  - `cmd/code_line.go`、`cmd/xc_check.go`：自包含工具（代码行统计 / Linux 监听端口汇总）。
-- 测试位置：`cmd/xc_check_test.go`（netstat 解析）、`mod_waster/waster_test.go`（增压目标计算）。
+  - `mod_sys_scan/`：`sys-scan` 系统扫描（Linux/Windows）：监听业务程序与端口（netstat，Linux 无 netstat 时回退 `/proc/net`）、系统信息、定时任务、开机启动项、nginx/java/tomcat/redis/mysql/postgres/mongo 资源与配置端点分析（含 JAR 拆包、存活 TCP 连接印证）、Linux Docker 容器配置（`docker ps` + `docker inspect` 还原容器配置/端口/挂载/环境变量/Compose 信息，Windows 不采集）、Markdown 报告与按报告“打包资源清单”打 tar.gz。OS 采集用 `scan_linux.go`/`scan_windows.go`、`docker_linux.go`/`docker_windows.go` 构建标签隔离，解析/分析/打包为公共代码便于单测。
+  - `cmd/code_line.go`：自包含工具（代码行统计）。
+- 测试位置：`mod_sys_scan/*_test.go`（netstat/proc 解析、cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）。
 - flag 读取链路：Cobra flag → go-frame 在 Run 前 `viper.BindPFlags` → `configkit.GetString/GetInt("同名flag")`。名字必须一致，默认值也常在 cmd 和 mod 各写一遍：
 
   ```go
@@ -41,11 +42,11 @@
 
 ## 约定与边界
 
-- 代码要同时能编译 Windows 和 Linux（服务器运行 Linux）；不要引入只有单平台能编译的依赖/系统调用。`xc-check` 依赖 Linux 的 `/proc` 与 `netstat`，只在运行时使用。
+- 代码要同时能编译 Windows 和 Linux（服务器运行 Linux）；不要引入只有单平台能编译的依赖/系统调用。`sys-scan` 的 Linux 采集依赖 `/proc`、`netstat`、systemd/cron 文件与 `docker` CLI（`docker ps`/`docker inspect`），Windows 采集依赖 `netstat -ano`、PowerShell、`reg query`，均按 OS 构建标签隔离或仅在运行时调用；Windows 明确不采集 Docker。
 - 大文件路径必须保持流式：客户端用 `io.Pipe` + multipart，服务端用 `MultipartReader` 直写磁盘；不要改成 `io.ReadAll` 或临时文件中转。
 - 日志、注释、用户可见文案用中文；只写解释“为什么”的短注释。
 - 日志统一用 go-frame 的 `logkit`，不要引标准库 `log`；`logkit.Info` 等的 `args` 是 slog 键值对，多参数先用 `fmt.Sprintf` 拼成单条 msg 再传（写文件需配 `logger.path`）。
-- 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`cmd/xc_check.go`）。
+- 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`mod_sys_scan/`）。
 - 命令、flag、行为变化同步更新 `README.md`（用户文档）。
 - go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.1.0`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
 
