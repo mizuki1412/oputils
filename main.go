@@ -18,5 +18,7 @@ func main() {
 	cli.AddChildCMD(cmd.UploadClientCmd())
 	cli.AddChildCMD(cmd.CodeLineCmd())
 	cli.AddChildCMD(cmd.SysScanCmd())
+	cli.AddChildCMD(cmd.AgentCmd())
+	cli.AddChildCMD(cmd.MockCenterCmd())
 	cli.Execute()
 }

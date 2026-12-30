@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/gin-gonic/gin v1.13.0
 	github.com/go-sql-driver/mysql v1.11.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/lib/pq v1.12.3
 	github.com/mizuki1412/go-frame v1.1.1
 	github.com/shirou/gopsutil/v4 v4.26.11

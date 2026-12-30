@@ -29,3 +29,26 @@ waster:
         user: postgres
         password: postgres
         sslmode: disable       # postgres 的 sslmode，默认 disable
+
+# agent 运维终端代理示例：可用 ./oputils mock-center 本地起 mock 中心联调（公钥路径按实际修改）
+# agent:
+#   center:
+#     url: wss://ops-center.example.com/agent/v1/ws
+#     token_file: /etc/oputils/agent.token
+#     public_keys: ["/etc/oputils/center-ed25519.pub"]
+#   node_id: web-01
+#   state_dir: /var/lib/oputils/agent
+#   heartbeat_s: 20
+#   report_interval_s: 30
+#   deny_actions: []
+#   allowed_writes:               # 为空表示不开放任何写动作
+#     - action: service.restart
+#       services: ["nginx.service"]
+#   db_conns:                     # 凭据只留本地，巡检计划通过名字引用
+#     - name: mysql-order
+#       driver: mysql
+#       host: 127.0.0.1
+#       port: 3306
+#       user: readonly
+#       password: "******"
+#       database: order

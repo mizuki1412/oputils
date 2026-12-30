@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oputils.local/schema/agent-wss-v1.json",
+  "title": "oputils agent wss 协议 v1",
+  "description": "oputils agent 与运维中心在 /agent/v1/ws 上的 JSON 消息 schema。传输为 wss（仅本机回环允许 ws）；一条 WebSocket 文本帧一条 JSON 消息；中心下发的 cmd / plan.update 必须携带 expires_at、nonce、sig。",
+  "x-signing": {
+    "algorithm": "Ed25519",
+    "encoding": "base64(std)",
+    "input": "oputils-agent-v1\\n + v + \\n + type + \\n + msg_id + \\n + node_id + \\n + ts + \\n + expires_at + \\n + nonce + \\n + payload 原始字节（不重新序列化）",
+    "max_ttl_s": 300,
+    "max_clock_skew_s": 120
+  },
+  "$defs": {
+    "envelope": {
+      "type": "object",
+      "required": ["v", "type", "msg_id", "node_id", "ts", "payload"],
+      "properties": {
+        "v": { "const": 1, "description": "协议版本" },
+        "type": {
+          "type": "string",
+          "enum": ["hello", "welcome", "heartbeat", "cmd", "cmd.result", "plan.update", "probe.report"]
+        },
+        "msg_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "发送方生成的唯一消息 ID" },
+        "node_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "终端节点 ID，参与签名绑定" },
+        "ts": { "type": "integer", "minimum": 0, "description": "Unix 秒" },
+        "expires_at": { "type": "integer", "minimum": 1, "description": "仅中心→终端：过期时间（Unix 秒）" },
+        "nonce": { "type": "string", "minLength": 1, "maxLength": 128, "description": "仅中心→终端：防重放随机串" },
+        "sig": { "type": "string", "minLength": 1, "description": "仅中心→终端：Ed25519 签名 base64" },
+        "payload": { "type": "object", "description": "按 type 定义的对象，签名覆盖其原始字节" }
+      },
+      "additionalProperties": false
+    },
+    "signedFields": {
+      "type": "object",
+      "required": ["expires_at", "nonce", "sig"],
+      "properties": {
+        "expires_at": { "type": "integer", "minimum": 1 },
+        "nonce": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sig": { "type": "string", "minLength": 1 }
+      }
+    },
+    "actionCapability": {
+      "type": "object",
+      "required": ["name", "version", "risk", "enabled"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "risk": { "type": "string", "enum": ["read", "write"] },
+        "enabled": { "type": "boolean", "description": "本地策略是否允许该动作" }
+      },
+      "additionalProperties": false
+    },
+    "helloPayload": {
+      "type": "object",
+      "required": ["hostname", "agent_version", "os", "arch", "plan_version", "actions"],
+      "properties": {
+        "hostname": { "type": "string" },
+        "agent_version": { "type": "string" },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "plan_version": { "type": "integer", "minimum": 0, "description": "终端本地已保存的巡检计划版本，0 表示没有" },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/actionCapability" } }
+      },
+      "additionalProperties": false
+    },
+    "welcomePayload": {
+      "type": "object",
+      "required": ["server_time", "heartbeat_s", "report_interval_s", "plan_version"],
+      "properties": {
+        "server_time": { "type": "integer", "minimum": 0 },
+        "heartbeat_s": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "report_interval_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
+        "plan_version": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "probeSummary": {
+      "type": "object",
+      "required": ["total", "up", "down", "degraded"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "up": { "type": "integer", "minimum": 0 },
+        "down": { "type": "integer", "minimum": 0 },
+        "degraded": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "heartbeatPayload": {
+      "type": "object",
+      "required": ["mem_used_pct", "probe_summary", "plan_version"],
+      "properties": {
+        "mem_used_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "probe_summary": { "$ref": "#/$defs/probeSummary" },
+        "plan_version": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "cmdPayload": {
+      "type": "object",
+      "required": ["cmd_id", "action", "params", "issued_by"],
+      "properties": {
+        "cmd_id": { "type": "string", "minLength": 1, "description": "指令幂等 ID" },
+        "action": { "type": "string", "minLength": 1, "description": "终端注册表中的动作名" },
+        "params": { "type": "object", "description": "动作结构化参数，不接受 shell 字符串" },
+        "issued_by": { "type": "string", "minLength": 1, "description": "中心签发人" },
+        "approval_id": { "type": "string", "description": "写动作必填的审批单号" },
+        "reason": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "cmdResultPayload": {
+      "type": "object",
+      "required": ["cmd_id", "reply_to", "status", "duration_ms", "truncated"],
+      "properties": {
+        "cmd_id": { "type": "string", "minLength": 1 },
+        "reply_to": { "type": "string", "minLength": 1, "description": "对应的 cmd 消息 msg_id" },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "denied", "expired", "invalid", "unknown_action", "timeout", "error"]
+        },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "data": { "description": "动作返回数据；超过动作输出上限时替换为 truncated 摘要对象" },
+        "error": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "checkSpec": {
+      "type": "object",
+      "required": ["id", "type", "interval_s", "timeout_s"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "type": "string", "enum": ["system", "process", "tcp", "http", "db"] },
+        "interval_s": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "建议 >= 10" },
+        "timeout_s": { "type": "integer", "minimum": 1, "maximum": 600, "description": "需 <= interval_s" },
+        "fail_threshold": { "type": "integer", "minimum": 1, "maximum": 10, "description": "连续失败多少次判定 down，默认 3" },
+        "params": {
+          "type": "object",
+          "description": "system: {}；process: unit/match/port 至少一项；tcp: host+port；http: url（可选 method/expect_status/expect_body/tls_expiry_warn_days）；db: conn（引用终端本地 db_conns 名称）"
+        }
+      },
+      "additionalProperties": false
+    },
+    "planUpdatePayload": {
+      "type": "object",
+      "required": ["plan_version", "checks"],
+      "properties": {
+        "plan_version": { "type": "integer", "minimum": 1, "description": "必须大于终端当前计划版本" },
+        "checks": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/checkSpec" } }
+      },
+      "additionalProperties": false
+    },
+    "probeResult": {
+      "type": "object",
+      "required": ["check_id", "status", "latency_ms", "checked_at", "consecutive_failures"],
+      "properties": {
+        "check_id": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["up", "down", "degraded"] },
+        "latency_ms": { "type": "integer", "minimum": 0 },
+        "checked_at": { "type": "integer", "minimum": 0 },
+        "consecutive_failures": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string" },
+        "detail": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "probeReportPayload": {
+      "type": "object",
+      "required": ["plan_version", "trigger", "dropped", "results"],
+      "properties": {
+        "plan_version": { "type": "integer", "minimum": 0 },
+        "trigger": { "type": "string", "enum": ["interval", "state_change"] },
+        "dropped": { "type": "integer", "minimum": 0, "description": "离线缓冲溢出丢弃的条数" },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/probeResult" } }
+      },
+      "additionalProperties": false
+    },
+    "helloMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "hello" },
+            "payload": { "$ref": "#/$defs/helloPayload" }
+          }
+        }
+      ]
+    },
+    "welcomeMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "welcome" },
+            "payload": { "$ref": "#/$defs/welcomePayload" }
+          }
+        }
+      ]
+    },
+    "heartbeatMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "heartbeat" },
+            "payload": { "$ref": "#/$defs/heartbeatPayload" }
+          }
+        }
+      ]
+    },
+    "cmdMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        { "$ref": "#/$defs/signedFields" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "cmd" },
+            "payload": { "$ref": "#/$defs/cmdPayload" }
+          }
+        }
+      ]
+    },
+    "cmdResultMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "cmd.result" },
+            "payload": { "$ref": "#/$defs/cmdResultPayload" }
+          }
+        }
+      ]
+    },
+    "planUpdateMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        { "$ref": "#/$defs/signedFields" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "plan.update" },
+            "payload": { "$ref": "#/$defs/planUpdatePayload" }
+          }
+        }
+      ]
+    },
+    "probeReportMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/envelope" },
+        {
+          "type": "object",
+          "required": ["type", "payload"],
+          "properties": {
+            "type": { "const": "probe.report" },
+            "payload": { "$ref": "#/$defs/probeReportPayload" }
+          }
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/helloMessage" },
+    { "$ref": "#/$defs/welcomeMessage" },
+    { "$ref": "#/$defs/heartbeatMessage" },
+    { "$ref": "#/$defs/cmdMessage" },
+    { "$ref": "#/$defs/cmdResultMessage" },
+    { "$ref": "#/$defs/planUpdateMessage" },
+    { "$ref": "#/$defs/probeReportMessage" }
+  ]
+}

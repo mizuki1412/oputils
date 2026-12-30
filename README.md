@@ -192,3 +192,111 @@ curl -X POST http://127.0.0.1:18080/upload -F "file=@demo.sql"
 ```
 
 经 nginx 转发时，nginx 需要配置 `client_max_body_size`（默认 1MB，大文件会 413），建议同时开启 `proxy_request_buffering off`，参考 `mod_uploader/nginx_upload.conf`。
+
+# cmd: agent
+
+运维终端代理：读取 config.yaml 的 `agent` 节点，主动通过 wss 外连运维中心（443 出站，可过代理/NAT），接收中心下发的**结构化动作指令**与**巡检计划**，执行后回传结果。中心只能下发动作名 + 参数，不能下发命令行或脚本；终端按本地动作注册表、`deny_actions`、`allowed_writes` 裁决，本地配置拥有最终否决权。
+
+```yaml
+agent:
+  center:
+    url: wss://ops-center.example.com/agent/v1/ws   # 仅本机回环地址允许明文 ws://（供 mock-center 联调）
+    token_file: /etc/oputils/agent.token            # 或直接写 token
+    public_keys: ["/etc/oputils/center-ed25519.pub"] # 中心 Ed25519 公钥，可配多把用于轮换
+  node_id: web-01
+  state_dir: /var/lib/oputils/agent                 # plan.json / audit.jsonl / artifacts 落盘目录
+  heartbeat_s: 20
+  report_interval_s: 30
+  deny_actions: []                                  # 可选：额外禁用只读动作
+  allowed_writes:                                   # 为空表示不开放任何写动作
+    - action: service.restart
+      services: ["nginx.service"]
+  db_conns:                                         # 仅本地保存凭据，巡检计划按 name 引用
+    - name: mysql-order
+      driver: mysql                                 # 目前支持 mysql / postgres
+      host: 127.0.0.1
+      port: 3306
+      user: readonly
+      password: "******"
+      database: order
+```
+
+```shell
+./oputils agent -c /etc/oputils/config.yaml
+```
+
+**协议与安全**：wss 文本帧一条 JSON 消息；消息信封、签名算法与各消息负载见 [mod_agent/protocol.schema.json](mod_agent/protocol.schema.json)。中心下发的 `cmd` / `plan.update` 必须带 `expires_at`、`nonce`、`sig`（Ed25519，签名覆盖 payload 原始字节），终端校验格式、`node_id`、±120s 时间窗、TTL、签名与 nonce 防重放后再进入动作管线；`cmd_id` 幂等去重；过期指令直接丢弃（离线重连不补执行陈旧写指令）。
+
+**内置动作（MVP）**：
+
+| 动作 | 风险 | 参数 | 说明 |
+|---|---|---|---|
+| `status.get` | 只读 | `{}` | 系统摘要：CPU/内存/磁盘/swap/负载/uptime（复用 common/sysinfo） |
+| `process.list` | 只读 | `{"filter":"nginx"}`（可选） | 匹配进程名或命令行的进程摘要，最多返回 100 条，同时返回匹配总数 |
+| `probe.run` | 只读 | `{"check_id":"http-order-api"}` | 立即执行巡检计划里已定义的检查项，不影响周期状态 |
+| `scan.sys` | 只读 | `{}` | 生成 sys-scan Markdown 报告到 `state_dir/artifacts/`，只返回名称/大小/sha256/路径 |
+| `service.restart` | 写（默认关闭） | `{"service":"nginx.service"}` | 仅 Linux systemd；需本地 `allowed_writes` 白名单 + 指令 `approval_id` |
+
+只读动作默认允许，写动作必须在 `allowed_writes` 中按动作 + 对象白名单显式开启；未知动作、非法参数、非白名单写操作分别返回 `unknown_action`、`invalid`、`denied`，全部指令裁决写入本地 `state_dir/audit.jsonl`。签名错误/重放/过期消息只告警与审计、不执行也不回包。
+
+**巡检计划**：中心通过签名的 `plan.update` 下发全量巡检计划（`plan_version` 必须递增），终端校验后原子写入 `state_dir/plan.json` 并本地调度（带 0~10% 抖动、每次探测独立超时）；结果本地有界缓存（1000 条），按 `report_interval_s` 批量上报，状态翻转（up↔down/degraded）立即以 `state_change` 上报，断网恢复后补报并携带 `dropped` 丢弃计数。检查类型：
+
+| type | params | 说明 |
+|---|---|---|
+| `system` | `{}` | CPU/内存/磁盘/负载/uptime 摘要 |
+| `process` | `{"unit":"nginx.service","match":"nginx","port":80}` | 至少指定一项，任一命中即存活（unit 仅 Linux） |
+| `tcp` | `{"host":"127.0.0.1","port":3306}` | TCP 建连探活与耗时 |
+| `http` | `{"url":"http://127.0.0.1:8080/health","expect_status":200,"expect_body":"UP","tls_expiry_warn_days":14}` | 状态码（默认 2xx）、关键字、耗时、TLS 证书剩余天数 |
+| `db` | `{"conn":"mysql-order"}` | 引用本地 `db_conns`，执行 `SELECT 1` 探活（支持 mysql/postgres） |
+
+连续失败达到 `fail_threshold`（默认 3）才判定 `down`，此前为 `degraded`；恢复即回到 `up`。演练/联调时可将 `interval_s` 设为 1~2 秒。
+
+# cmd: mock-center
+
+本地 mock 运维中心，用于 `agent` 本地联调：提供 wss 接入、Ed25519 签名指令下发、巡检计划推送与结果查看；密钥文件不存在会自动生成（私钥写 `--key`，公钥写 `<key>.pub`）。
+
+```shell
+## 启动 mock 中心（默认 127.0.0.1:18090，token=dev-token）
+./oputils mock-center --addr 127.0.0.1:18090 --token dev-token --key mock-center-key.pem
+
+## 联调时可缩短心跳/上报周期，快速在 /mock/nodes 看到最新心跳与探活结果
+./oputils mock-center --heartbeat 3 --report-interval 3
+```
+
+节点上线后 mock 中心会自动执行一套示例流程并打印终端返回结果（`--demo` 默认开启，`--demo=false` 关闭）：依次下发 `status.get`、`process.list`、`probe.run`（取当前巡检计划第一项）、`service.restart`（未带 `approval_id` 的写动作拦截演示，不会真正重启服务）、`shell.exec`（未知动作拦截演示），并汇总成功/拦截/失败数量。
+
+终端联调配置（另开终端运行 `./oputils agent -c agent.yaml`）：
+
+```yaml
+agent:
+  center:
+    url: ws://127.0.0.1:18090/agent/v1/ws
+    token: dev-token
+    public_keys: ["mock-center-key.pem.pub"]
+  node_id: web-01
+  state_dir: ./agent-state
+```
+
+联调接口（HTTP）：
+
+```shell
+## 查看在线节点、最新心跳与探活上报
+curl http://127.0.0.1:18090/mock/nodes
+
+## 下发指令并等待 cmd.result（params 为动作参数对象）
+curl -X POST http://127.0.0.1:18090/mock/cmd \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id":"web-01","action":"status.get","params":{}}'
+
+## 下发只读探活
+curl -X POST http://127.0.0.1:18090/mock/cmd \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id":"web-01","action":"probe.run","params":{"check_id":"sys-basic"}}'
+
+## 更新巡检计划（全量覆盖，版本自增后推送给在线节点）
+curl -X POST http://127.0.0.1:18090/mock/plan \
+  -H 'Content-Type: application/json' \
+  -d '{"checks":[{"id":"tcp-local","type":"tcp","interval_s":10,"timeout_s":3,"params":{"host":"127.0.0.1","port":18090}}]}'
+```
+
+mock 中心默认内置一条 `sys-basic` system 探活计划（每 10 秒）；`GET /mock/nodes` 返回每节点 hello、最近心跳与最近一次探活上报。
