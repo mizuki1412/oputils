@@ -2,9 +2,9 @@
 
 ## 常用命令
 
-- 构建双平台（Windows 上直接执行，CGO=0，内嵌 tzdata）：`.\build.bat` → `build/oputils.exe` + `build/oputils`（linux/amd64）
-- 只构建当前平台：`go build -o build/oputils.exe .`
-- 只构建 Linux：
+- 构建 Linux 产物（Windows 上直接执行，CGO=0，内嵌 tzdata）：`.\build.bat` → `build/oputils`（linux/**arm64**；脚本里 `GOARCH=arm64`，Windows exe 构建行已注释掉）
+- 只构建当前平台（Windows exe）：`go build -o build/oputils.exe .`
+- 手动构建 Linux amd64：
 
   ```powershell
   $env:CGO_ENABLED="0"; $env:GOOS="linux"; $env:GOARCH="amd64"
@@ -27,7 +27,7 @@
   - `mod_uploader/`：gin 流式上传服务（`POST /upload`）与流式上传客户端；nginx 反向代理样例在同目录 `nginx_upload.conf`。
   - `mod_sys_scan/`：`sys-scan` 系统扫描（Linux/Windows）：监听业务程序与端口（netstat，Linux 无 netstat 时回退 `/proc/net`）、系统信息、定时任务、开机启动项、nginx/java/tomcat/redis/mysql/postgres/mongo 资源与配置端点分析（含 JAR 拆包、存活 TCP 连接印证）、Linux Docker 容器配置（`docker ps` + `docker inspect` 还原容器配置/端口/挂载/环境变量/Compose 信息，Windows 不采集）、Markdown 报告与按报告“打包资源清单”打 tar.gz。OS 采集用 `scan_linux.go`/`scan_windows.go`、`docker_linux.go`/`docker_windows.go` 构建标签隔离，解析/分析/打包为公共代码便于单测。
   - `cmd/code_line.go`：自包含工具（代码行统计）。
-- 测试位置：`mod_sys_scan/*_test.go`（netstat/proc 解析、cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）。
+- 测试位置：`mod_sys_scan/*_test.go`（netstat/proc 解析、cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）、`mod_waster/db_test.go`（数据库配置解析）。
 - flag 读取链路：Cobra flag → go-frame 在 Run 前 `viper.BindPFlags` → `configkit.GetString/GetInt("同名flag")`。名字必须一致，默认值也常在 cmd 和 mod 各写一遍：
 
   ```go
@@ -38,7 +38,7 @@
   ```
 
   `cmd/code_line.go` 直接用 `cmd.Flags().GetString("path")`，属现状例外。
-- go-frame 还会自动加载当前目录下的 `config.yaml`（存在时），取值优先级 flag > 环境变量 > config > 默认值。
+- go-frame 还会自动加载当前目录下的 `config.yaml`（存在时），也可用 `-c /path/xxx.yml` 指定；取值优先级 flag > 环境变量 > config > 默认值。
 
 ## 约定与边界
 
@@ -49,13 +49,14 @@
 - 已知限制用 `// shortcut: <限制>, <何时升级>` 标记（现有示例在 `cmd/code_line.go`、`mod_sys_scan/`）。
 - 命令、flag、行为变化同步更新 `README.md`（用户文档）。
 - go-frame 固定用已发布版本 `github.com/mizuki1412/go-frame v1.1.0`；要改框架请发新版本再升级，不要恢复本地 `go.work`。
+- `go.mod` 声明 Go 1.27.0，用旧工具链会构建失败。
 
 ## 完成前验证
 
 1. `go vet ./...` 通过
 2. `go test ./...` 全部通过
 3. 改动过的 `.go` 文件 `gofmt -w` 后无 diff
-4. 涉及构建/依赖的改动，再跑一次 `.\build.bat`，确认 Windows 与 Linux 两个产物都生成成功
+4. 涉及构建/依赖的改动，再跑一次 `.\build.bat` 确认 `build/oputils` 生成成功，并用 `go build -o build/oputils.exe .` 确认 Windows 也能编译
 
 ## 陷阱
 

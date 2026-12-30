@@ -12,8 +12,8 @@ import (
 	"github.com/mizuki1412/go-frame/pkg/library/filekit"
 	"github.com/mizuki1412/go-frame/pkg/service/configkit"
 	"github.com/mizuki1412/go-frame/pkg/service/logkit"
-	"github.com/shirou/gopsutil/cpu"
-	"github.com/shirou/gopsutil/mem"
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/mem"
 )
 
 // 自动增压目标：内存使用率不低于 autoMemPercent，cpu 使用率不低于 autoCPUPercent。

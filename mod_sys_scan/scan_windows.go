@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
-	"github.com/shirou/gopsutil/host"
-	"github.com/shirou/gopsutil/process"
+	"github.com/shirou/gopsutil/v4/host"
+	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/windows"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -81,6 +83,38 @@ func runPowerShell(script string) (string, error) {
 	return out, nil
 }
 
+var (
+	procNameSnapOnce sync.Once
+	procNameSnap     map[uint32]string
+)
+
+// snapshotProcNames 用 Toolhelp 快照建立 pid→进程名映射：快照不要求打开目标进程，
+// 非管理员也能拿到受保护系统进程的名字（gopsutil v4 的 Name() 改为 OpenProcess 后拿不到）。
+func snapshotProcNames() map[uint32]string {
+	procNameSnapOnce.Do(func() {
+		procNameSnap = map[uint32]string{}
+		snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+		if err != nil {
+			return
+		}
+		defer windows.CloseHandle(snap)
+		var pe windows.ProcessEntry32
+		pe.Size = uint32(unsafe.Sizeof(pe))
+		if err := windows.Process32First(snap, &pe); err != nil {
+			return
+		}
+		for {
+			if name := windows.UTF16ToString(pe.ExeFile[:]); name != "" {
+				procNameSnap[pe.ProcessID] = name
+			}
+			if err := windows.Process32Next(snap, &pe); err != nil {
+				break
+			}
+		}
+	})
+	return procNameSnap
+}
+
 // shortcut: Windows 进程工作目录/命令行依赖读 PEB，非管理员访问其他权限进程可能失败，此时字段显示为 ?
 func getProcDetail(pid int, fallbackName string) *ProcInstance {
 	p := &ProcInstance{PID: pid, ProcName: cleanProcName(fallbackName), User: "?", UID: "", Exe: "?", Cwd: "?"}
@@ -89,6 +123,8 @@ func getProcDetail(pid int, fallbackName string) *ProcInstance {
 		return p
 	}
 	if name, err := proc.Name(); err == nil && name != "" {
+		p.ProcName = name
+	} else if name := snapshotProcNames()[uint32(pid)]; name != "" {
 		p.ProcName = name
 	}
 	if ppid, err := proc.Ppid(); err == nil {
