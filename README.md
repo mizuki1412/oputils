@@ -185,7 +185,7 @@ curl -X POST http://127.0.0.1:18080/upload -F "file=@demo.sql"
 
 ```shell
 ## 上传当前目录所有 .sql 到 nginx，nginx 转发给 upload-server
-./oputils upload-client './*.sql' --url http://10.25.28.216:8000/upload
+./oputils upload-client './*.sql' --url http://192.168.1.20:8000/upload
 
 ## 多个通配符一起传
 ./waster upload-client './a/*.sql' './b/*.csv' --url http://192.168.1.10:8080/upload
