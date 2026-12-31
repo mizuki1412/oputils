@@ -13,6 +13,7 @@
 *.out
 build/oputils
 build/waster
+build/config.yaml TURN
 
 # Dependency directories (remove the comment below to include it)
 vendor/

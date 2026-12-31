@@ -75,7 +75,7 @@
 - `cmd/test0.go` 硬编码 `D:/ycj/doris-data`，属于临时脚本，不要当生产功能。
 - `waster` 自动增压只在 `--cpu` 和 `--mem` 都不传时启用；只传一个，另一个不会自动补。`--mem` 单位是 MB。README 里的 `--core` 示例是过时的（没有这个 flag）。
 - `waster` 按宿主机 `/proc/meminfo`、`/proc/stat` 计算，容器里会越过 cgroup 限额（内存可能被 OOM kill、CPU 可能打满配额），容器场景不要直接用。
-- `build/oputils`、`build/oputils.exe`、`build/waster` 是构建产物（已 gitignore）；`build/app.sh`、`build/waster.sh`、`build/config.yaml` 是跟踪的脚本/配置。
+- `build/oputils`、`build/oputils.exe`、`build/waster`、`build/config.yaml` 是构建产物/本地配置（已 gitignore，config.yaml 不再跟踪）；`build/app.sh`、`build/waster.sh` 是跟踪的脚本。
 - 仓库在 Windows 下 checkout 为 CRLF，gofmt 认为 CRLF 文件未格式化，这是行尾差异不是代码问题。
 
 ## 详细文档
