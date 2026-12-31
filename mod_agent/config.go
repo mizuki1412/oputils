@@ -21,6 +21,8 @@ type Config struct {
 	DenyActions     []string      `mapstructure:"deny_actions"`
 	AllowedWrites   []WriteRule   `mapstructure:"allowed_writes"`
 	DBConns         []dbutil.Conn `mapstructure:"db_conns"`
+	// FileRoots 允许终端访问的文件根目录；为空表示不开放任何文件类动作。
+	FileRoots []string `mapstructure:"file_roots"`
 }
 
 // CenterConfig 运维中心接入配置。
@@ -35,6 +37,8 @@ type CenterConfig struct {
 type WriteRule struct {
 	Action   string   `mapstructure:"action"`
 	Services []string `mapstructure:"services"`
+	// Paths 写文件类动作允许写入的路径白名单（file.push 使用）。
+	Paths []string `mapstructure:"paths"`
 }
 
 // LoadConfig 读取 config.yaml 的 agent 配置并做默认值与合法性归一化。

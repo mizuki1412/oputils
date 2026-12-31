@@ -29,10 +29,14 @@ func TestProtocolSchema(t *testing.T) {
 		"checkSpec", "probeResult", "probeSummary",
 		"helloMessage", "welcomeMessage", "heartbeatMessage", "cmdMessage",
 		"cmdResultMessage", "planUpdateMessage", "probeReportMessage",
+		"fileListParams", "filePullParams", "filePushParams", "fileEntry", "transferHeader",
 	} {
 		if _, ok := defs[name]; !ok {
 			t.Errorf("协议 schema 缺少定义 %q", name)
 		}
+	}
+	if doc["x-transfer"] == nil {
+		t.Error("协议 schema 缺少 x-transfer 传输帧说明")
 	}
 }
 

@@ -63,6 +63,7 @@ type Agent struct {
 	tracker   *cmdTracker
 	cmdSem    chan struct{}
 	actionEnv *ActionEnv
+	transfer  *TransferManager
 
 	intervalsMu  sync.RWMutex
 	heartbeatSec int
@@ -83,8 +84,13 @@ func NewAgent(cfg Config, opts RunOptions) (*Agent, error) {
 		return nil, fmt.Errorf("创建 state_dir 失败: %w", err)
 	}
 	scheduler := NewScheduler(cfg.StateDir, cfg.DBConns)
+	transfer := NewTransferManager(cfg.NodeID, pubKeys)
 	env := &ActionEnv{NodeID: cfg.NodeID, StateDir: cfg.StateDir, ScanSys: opts.ScanSys}
 	env.RunCheckByID = scheduler.RunCheckByID
+	env.Transfer = transfer
+	if len(cfg.FileRoots) > 0 {
+		env.FileAccess = NewFileAccess(cfg.FileRoots)
+	}
 	registry, err := BuildRegistry(env)
 	if err != nil {
 		return nil, err
@@ -102,6 +108,7 @@ func NewAgent(cfg Config, opts RunOptions) (*Agent, error) {
 		tracker:      newCmdTracker(10 * time.Minute),
 		cmdSem:       make(chan struct{}, 8),
 		actionEnv:    env,
+		transfer:     transfer,
 		heartbeatSec: cfg.HeartbeatS,
 		reportSec:    cfg.ReportIntervalS,
 	}, nil
@@ -170,6 +177,14 @@ func (s *session) writeEnvelope(env *Envelope) error {
 	return s.conn.WriteMessage(websocket.TextMessage, data)
 }
 
+// writeFrame 写一帧二进制数据；与文本消息共用写锁，避免并发写导致帧交错。
+func (s *session) writeFrame(data []byte) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_ = s.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return s.conn.WriteMessage(websocket.BinaryMessage, data)
+}
+
 func (s *session) close() {
 	s.closeOnce.Do(func() {
 		s.cancel()
@@ -191,6 +206,8 @@ func (a *Agent) runSession(parent context.Context) (bool, error) {
 	ctx, cancel := context.WithCancel(parent)
 	sess := &session{agent: a, conn: conn, ctx: ctx, cancel: cancel}
 	defer sess.close()
+	// 传输帧写出口复用同一条连接，写操作与文本消息共用写锁
+	a.transfer.SetWriter(sess.writeFrame)
 	// 父 ctx 取消时主动关连接，唤醒阻塞中的 ReadMessage
 	go func() {
 		<-ctx.Done()
@@ -236,6 +253,17 @@ func (a *Agent) runSession(parent context.Context) (bool, error) {
 			return true, err
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(heartbeat * 5 / 2))
+		if mt == websocket.BinaryMessage {
+			// 文件传输帧：走独立的二进制通道，不与文本 JSON 消息混用
+			if ok, ferr := a.transfer.OnFrame(ctx, data); ok {
+				if ferr != nil {
+					logkit.Error(fmt.Sprintf("处理传输帧失败: %v", ferr))
+				}
+				continue
+			}
+			logkit.Error("收到无法识别的二进制帧，已丢弃")
+			continue
+		}
 		if mt != websocket.TextMessage {
 			continue
 		}
@@ -404,6 +432,24 @@ func (a *Agent) handlePlanUpdate(env *Envelope) {
 }
 
 func (a *Agent) dispatchCmd(sess *session, env *Envelope) {
+	// 前置状态必须在派发前同步建立：中心可能在指令结果回来之前就发传输帧
+	if status, errMsg, failed := a.prepareCmd(sess.ctx, env); failed {
+		start := time.Now()
+		var payload CmdPayload
+		if err := json.Unmarshal(env.Payload, &payload); err != nil || payload.CmdID == "" {
+			return
+		}
+		res := CmdResultPayload{
+			CmdID: payload.CmdID, ReplyTo: env.MsgID, Status: status,
+			Error: errMsg, DurationMS: time.Since(start).Milliseconds(),
+		}
+		a.audit.Write(AuditEntry{
+			TS: start.Unix(), CmdID: payload.CmdID, MsgID: env.MsgID, Action: payload.Action,
+			IssuedBy: payload.IssuedBy, Status: status, Error: res.Error,
+		})
+		a.sendCmdResult(sess, &res)
+		return
+	}
 	select {
 	case a.cmdSem <- struct{}{}:
 		go func() {
@@ -426,6 +472,50 @@ func (a *Agent) dispatchCmd(sess *session, env *Envelope) {
 		})
 		a.sendCmdResult(sess, &res)
 	}
+}
+
+// releaseCmdSession 指令失败时释放动作预先建立的前置状态（如传输会话）。
+func (a *Agent) releaseCmdSession(action *Action, payload CmdPayload) {
+	if action == nil || action.Release == nil {
+		return
+	}
+	params, err := action.Validate(payload.Params)
+	if err != nil {
+		return
+	}
+	action.Release(a.actionEnv, params)
+}
+
+// prepareCmd 在指令派发前同步校验并建立前置状态（如文件推送的传输会话登记）。
+// 返回值：状态码（空表示通过）、错误信息、是否失败。
+// 这里必须做与 executeCmd 相同的检查，否则被拒绝的指令也会登记出传输会话。
+func (a *Agent) prepareCmd(ctx context.Context, env *Envelope) (string, string, bool) {
+	var payload CmdPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		return ResultInvalid, "指令负载无效", true
+	}
+	action, ok := a.registry.Get(payload.Action)
+	if !ok {
+		// 未知动作由执行阶段返回 unknown_action，这里不拦
+		return "", "", false
+	}
+	params, err := action.Validate(payload.Params)
+	if err != nil {
+		return ResultInvalid, "参数校验失败: " + err.Error(), true
+	}
+	if err := a.policy.Authorize(action, params); err != nil {
+		return ResultDenied, err.Error(), true
+	}
+	if action.Risk == RiskWrite && strings.TrimSpace(payload.ApprovalID) == "" {
+		return ResultDenied, "写动作缺少 approval_id", true
+	}
+	if action.PreRun == nil {
+		return "", "", false
+	}
+	if err := action.PreRun(ctx, a.actionEnv, params); err != nil {
+		return ResultError, err.Error(), true
+	}
+	return "", "", false
 }
 
 func (a *Agent) handleCmd(sess *session, env *Envelope) {
@@ -456,18 +546,22 @@ func (a *Agent) executeCmd(ctx context.Context, env *Envelope, payload CmdPayloa
 	}
 	params, err := action.Validate(payload.Params)
 	if err != nil {
+		a.releaseCmdSession(action, payload)
 		return a.commandFailed(res, env, payload, start, ResultInvalid, "参数校验失败: "+err.Error())
 	}
 	if err := a.policy.Authorize(action, params); err != nil {
+		a.releaseCmdSession(action, payload)
 		return a.commandFailed(res, env, payload, start, ResultDenied, err.Error())
 	}
 	if action.Risk == RiskWrite && strings.TrimSpace(payload.ApprovalID) == "" {
+		a.releaseCmdSession(action, payload)
 		return a.commandFailed(res, env, payload, start, ResultDenied, "写动作缺少 approval_id")
 	}
 	runCtx, cancel := context.WithTimeout(ctx, action.Timeout)
 	defer cancel()
 	data, err := action.Run(runCtx, a.actionEnv, params)
 	if err != nil {
+		a.releaseCmdSession(action, payload)
 		status := ResultError
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			status = ResultTimeout

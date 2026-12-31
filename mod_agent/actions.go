@@ -31,7 +31,11 @@ type Action struct {
 	MaxOutput      int
 	Validate       func(raw json.RawMessage) (any, error)
 	AuthorizeWrite func(rule *WriteRule, params any) error
-	Run            func(ctx context.Context, env *ActionEnv, params any) (any, error)
+	// PreRun 在指令校验通过后、异步派发前同步调用；用于建立传输会话这类前置状态。
+	PreRun func(ctx context.Context, env *ActionEnv, params any) error
+	// Release 在指令失败时调用，用于清理 PreRun 建立的前置状态。
+	Release func(env *ActionEnv, params any)
+	Run     func(ctx context.Context, env *ActionEnv, params any) (any, error)
 }
 
 // ActionEnv 动作执行上下文：状态目录、按需探测回调、scan.sys 注入处理器。
@@ -40,6 +44,10 @@ type ActionEnv struct {
 	StateDir     string
 	ScanSys      func(ctx context.Context) ([]byte, error)
 	RunCheckByID func(ctx context.Context, checkID string) (ProbeResult, error)
+	// FileAccess 文件访问范围；nil 表示不开放文件类动作。
+	FileAccess *FileAccess
+	// Transfer 文件传输通道；nil 表示未接入。
+	Transfer *TransferManager
 }
 
 // ActionRegistry 动作注册表。
@@ -101,7 +109,8 @@ func (r *ActionRegistry) Capabilities(p *Policy) []ActionCapability {
 	return out
 }
 
-// BuildRegistry 注册 MVP 动作清单：4 个只读动作 + 1 个默认关闭的写动作。
+// BuildRegistry 注册 MVP 动作清单：只读动作 + 默认关闭的写动作。
+// env.FileAccess 非 nil 且已配置根目录时才注册文件类动作。
 func BuildRegistry(env *ActionEnv) (*ActionRegistry, error) {
 	r := NewActionRegistry()
 	for _, register := range []func() error{
@@ -113,6 +122,17 @@ func BuildRegistry(env *ActionEnv) (*ActionRegistry, error) {
 	} {
 		if err := register(); err != nil {
 			return nil, err
+		}
+	}
+	if env != nil && env.FileAccess != nil && env.FileAccess.Enabled() {
+		for _, register := range []func() error{
+			func() error { return r.Register(newFileListAction(env.FileAccess)) },
+			func() error { return r.Register(newFilePullAction(env.FileAccess, env.Transfer)) },
+			func() error { return r.Register(newFilePushAction(env.FileAccess, env.Transfer)) },
+		} {
+			if err := register(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return r, nil

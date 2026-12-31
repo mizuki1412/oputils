@@ -35,6 +35,11 @@ func NewPolicy(cfg Config) *Policy {
 				cp.Services = append(cp.Services, s)
 			}
 		}
+		for _, p := range rule.Paths {
+			if s := strings.TrimSpace(p); s != "" {
+				cp.Paths = append(cp.Paths, s)
+			}
+		}
 		p.writes[name] = &cp
 	}
 	return p

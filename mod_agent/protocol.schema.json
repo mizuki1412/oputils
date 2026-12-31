@@ -2,13 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oputils.local/schema/agent-wss-v1.json",
   "title": "oputils agent wss 协议 v1",
-  "description": "oputils agent 与运维中心在 /agent/v1/ws 上的 JSON 消息 schema。传输为 wss（仅本机回环允许 ws）；一条 WebSocket 文本帧一条 JSON 消息；中心下发的 cmd / plan.update 必须携带 expires_at、nonce、sig。",
+  "description": "oputils agent 与运维中心在 /agent/v1/ws 上的 JSON 消息 schema。传输为 wss（仅本机回环允许 ws）；一条 WebSocket 文本帧一条 JSON 消息；中心下发的 cmd / plan.update 必须携带 expires_at、nonce、sig。文件传输走同一条连接的二进制帧，格式见 x-transfer。",
   "x-signing": {
     "algorithm": "Ed25519",
     "encoding": "base64(std)",
     "input": "oputils-agent-v1\\n + v + \\n + type + \\n + msg_id + \\n + node_id + \\n + ts + \\n + expires_at + \\n + nonce + \\n + payload 原始字节（不重新序列化）",
     "max_ttl_s": 300,
     "max_clock_skew_s": 120
+  },
+  "x-transfer": {
+    "frame": "binary",
+    "description": "文件传输帧：wss 连接上的 WebSocket 二进制帧，一条帧一个传输帧。头部固定 36 字节（大端）：magic(4)=0x4F465431、version(1)=1、type(1)、flags(2)、seq(4)、transfer_id(16 原始字节)、payload_len(8)；其后是 payload。type=1 头帧（payload 为 JSON 传输头）、type=2 数据帧（payload 为文件字节）、type=3 结束帧（无 payload）。flags 位 0 表示最后一个数据帧。",
+    "chunk_max_bytes": 1048540,
+    "signing": {
+      "algorithm": "Ed25519",
+      "encoding": "base64(std)",
+      "scope": "仅中心→终端方向的头帧需要签名；终端→中心方向的头帧由中心校验。",
+      "input": "oputils-agent-v1\\n + transfer\\n + node_id\\n + transfer_id(hex)\\n + seq(十进制)\\n + 头帧 JSON 原始字节（Sig 字段置空后序列化）"
+    },
+    "integrity": "整段传输结束后用 sha256 校验内容摘要；大小与摘要不符时终端拒绝落地。"
   },
   "$defs": {
     "envelope": {
@@ -100,11 +112,72 @@
       "required": ["cmd_id", "action", "params", "issued_by"],
       "properties": {
         "cmd_id": { "type": "string", "minLength": 1, "description": "指令幂等 ID" },
-        "action": { "type": "string", "minLength": 1, "description": "终端注册表中的动作名" },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "description": "终端注册表中的动作名；文件类动作为 file.list / file.pull / file.push"
+        },
         "params": { "type": "object", "description": "动作结构化参数，不接受 shell 字符串" },
         "issued_by": { "type": "string", "minLength": 1, "description": "中心签发人" },
         "approval_id": { "type": "string", "description": "写动作必填的审批单号" },
         "reason": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "fileListParams": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "目录路径，必须落在终端 file_roots 内" },
+        "recursive": { "type": "boolean", "description": "是否递归列出子目录" }
+      },
+      "additionalProperties": false
+    },
+    "filePullParams": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "文件或目录路径；目录会打成 tar.gz 传输" },
+        "transfer": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "传输会话 ID；中心下发时带上，终端按此 ID 发数据帧" }
+      },
+      "additionalProperties": false
+    },
+    "filePushParams": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "落地路径，必须落在终端 file_roots 内且命中 allowed_writes.paths" },
+        "name": { "type": "string", "maxLength": 255, "description": "落地文件名；只能是纯文件名，不能含路径分隔符" },
+        "transfer": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "传输会话 ID；中心下发时带上，终端按此 ID 接收数据帧" }
+      },
+      "additionalProperties": false
+    },
+    "fileEntry": {
+      "type": "object",
+      "required": ["path", "name", "size", "is_dir"],
+      "properties": {
+        "path": { "type": "string" },
+        "name": { "type": "string" },
+        "size": { "type": "integer", "minimum": 0 },
+        "mode": { "type": "integer", "minimum": 0 },
+        "modified": { "type": "integer" },
+        "is_dir": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "transferHeader": {
+      "type": "object",
+      "required": ["transfer", "kind", "size"],
+      "properties": {
+        "transfer": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "传输会话 ID" },
+        "kind": { "type": "string", "enum": ["file", "dir"] },
+        "name": { "type": "string" },
+        "path": { "type": "string" },
+        "size": { "type": "integer", "description": "内容总字节数；-1 表示未知" },
+        "sha256": { "type": "string", "description": "内容摘要，传输结束后校验" },
+        "mode": { "type": "integer", "minimum": 0 },
+        "sig": { "type": "string", "description": "中心签名，中心→终端方向必填" },
+        "error": { "type": "string" }
       },
       "additionalProperties": false
     },

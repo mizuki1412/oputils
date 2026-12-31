@@ -1,13 +1,16 @@
 package mod_agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +44,35 @@ type mockNode struct {
 	mu            sync.Mutex
 	lastHeartbeat *HeartbeatPayload
 	lastReport    *ProbeReportPayload
+
+	// transferMu 保护传输会话表。
+	transferMu sync.Mutex
+	// transfers 收到的传输会话：会话 ID -> 接收状态。
+	transfers map[string]*mockTransfer
+	// transfersOrder 传输会话到达顺序。
+	transfersOrder []string
+	// pullWaiters 等待终端回传文件的会话。
+	pullWaiters map[string]*mockPullWaiter
+}
+
+// mockTransfer mock 中心侧正在接收的传输会话。
+type mockTransfer struct {
+	transfer string
+	header   *TransferHeader
+	buf      bytes.Buffer
+	sum      hash.Hash
+	written  int64
+	done     chan struct{}
+	err      error
+}
+
+// mockPullWaiter 等待终端发来的文件内容。
+type mockPullWaiter struct {
+	done    chan struct{}
+	name    string
+	content []byte
+	sum     string
+	err     error
 }
 
 func (n *mockNode) writeEnvelope(env *Envelope) error {
@@ -48,10 +80,15 @@ func (n *mockNode) writeEnvelope(env *Envelope) error {
 	if err != nil {
 		return err
 	}
+	return n.writeFrame(data, websocket.TextMessage)
+}
+
+// writeFrame 写一帧；文本消息与二进制传输帧共用写锁，避免并发写导致帧交错。
+func (n *mockNode) writeFrame(data []byte, mt int) error {
 	n.writeMu.Lock()
 	defer n.writeMu.Unlock()
 	_ = n.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return n.conn.WriteMessage(websocket.TextMessage, data)
+	return n.conn.WriteMessage(mt, data)
 }
 
 // CmdRequest mock 中心下发指令请求（HTTP /mock/cmd 与 SendCmd 入参）。
@@ -172,11 +209,20 @@ func (m *MockCenter) SendCmd(ctx context.Context, req CmdRequest) (*CmdResultPay
 	if err != nil {
 		return nil, err
 	}
+	cmdID := "c-" + NewID()
+	if err := m.sendCmdAsync(node, cmdID, req); err != nil {
+		return nil, err
+	}
+	return m.waitCmdResult(ctx, cmdID)
+}
+
+// sendCmdAsync 下发签名指令但不等待结果；cmdID 由调用方指定。
+func (m *MockCenter) sendCmdAsync(node *mockNode, cmdID string, req CmdRequest) error {
 	params := json.RawMessage(`{}`)
 	if req.Params != nil {
 		b, err := json.Marshal(req.Params)
 		if err != nil {
-			return nil, fmt.Errorf("序列化 params 失败: %w", err)
+			return fmt.Errorf("序列化 params 失败: %w", err)
 		}
 		params = b
 	}
@@ -185,7 +231,7 @@ func (m *MockCenter) SendCmd(ctx context.Context, req CmdRequest) (*CmdResultPay
 		issuedBy = "mock.operator"
 	}
 	payload := CmdPayload{
-		CmdID:      "c-" + NewID(),
+		CmdID:      cmdID,
 		Action:     req.Action,
 		Params:     params,
 		IssuedBy:   issuedBy,
@@ -194,26 +240,41 @@ func (m *MockCenter) SendCmd(ctx context.Context, req CmdRequest) (*CmdResultPay
 	}
 	env, err := NewSignedEnvelope(TypeCmd, req.NodeID, payload, DefaultCmdTTL, m.priv)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	waiter := make(chan *CmdResultPayload, 1)
 	m.mu.Lock()
 	m.pending[payload.CmdID] = waiter
 	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		delete(m.pending, payload.CmdID)
-		m.mu.Unlock()
-	}()
 	if err := node.writeEnvelope(env); err != nil {
-		return nil, fmt.Errorf("发送指令失败: %w", err)
+		m.dropPending(payload.CmdID)
+		return fmt.Errorf("发送指令失败: %w", err)
 	}
+	return nil
+}
+
+// waitCmdResult 等待指定 cmd_id 的执行结果。
+func (m *MockCenter) waitCmdResult(ctx context.Context, cmdID string) (*CmdResultPayload, error) {
+	m.mu.Lock()
+	waiter := m.pending[cmdID]
+	m.mu.Unlock()
+	if waiter == nil {
+		return nil, fmt.Errorf("指令 %s 未在等待中", cmdID)
+	}
+	defer m.dropPending(cmdID)
 	select {
 	case res := <-waiter:
 		return res, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// dropPending 清理等待通道。
+func (m *MockCenter) dropPending(cmdID string) {
+	m.mu.Lock()
+	delete(m.pending, cmdID)
+	m.mu.Unlock()
 }
 
 // NodeState 返回节点状态快照；节点不在线返回 false。
@@ -287,6 +348,8 @@ func (m *MockCenter) Handler() http.Handler {
 	mux.HandleFunc("/mock/cmd", m.handleCmdHTTP)
 	mux.HandleFunc("/mock/plan", m.handlePlanHTTP)
 	mux.HandleFunc("/mock/nodes", m.handleNodesHTTP)
+	mux.HandleFunc("/mock/file/pull", m.handleFilePullHTTP)
+	mux.HandleFunc("/mock/file/push", m.handleFilePushHTTP)
 	return mux
 }
 
@@ -360,6 +423,12 @@ func (m *MockCenter) handleWS(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			logkit.Info(fmt.Sprintf("mock 中心: 节点下线 node=%s: %v", node.id, err))
 			return
+		}
+		if mt == websocket.BinaryMessage {
+			if err := m.handleTransferFrame(node, data); err != nil {
+				logkit.Error(fmt.Sprintf("mock 中心: 处理传输帧失败 node=%s: %v", node.id, err))
+			}
+			continue
 		}
 		if mt != websocket.TextMessage {
 			continue
@@ -483,6 +552,74 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// mockFileRequest 文件操作请求：node_id + path（拉取远端路径 / 推送本地路径）。
+type mockFileRequest struct {
+	NodeID string `json:"node_id"`
+	// Path 终端上的远端路径（拉取时用）。
+	Path string `json:"path,omitempty"`
+	// LocalPath 中心本地的文件路径（推送时用）。
+	LocalPath string `json:"local_path,omitempty"`
+	// RemotePath 终端上的落地路径（推送时用）。
+	RemotePath string `json:"remote_path,omitempty"`
+}
+
+// handleFilePullHTTP 从节点拉取文件：返回文件内容与摘要。
+func (m *MockCenter) handleFilePullHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "仅支持 POST"})
+		return
+	}
+	var req mockFileRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求 JSON 无效: " + err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.NodeID) == "" || strings.TrimSpace(req.Path) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "node_id 与 path 必填"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	content, sum, err := m.PullFile(ctx, req.NodeID, req.Path)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"node_id": req.NodeID, "path": req.Path,
+		"size": len(content), "sha256": sum, "content": string(content),
+	})
+}
+
+// handleFilePushHTTP 把中心本地文件推送到节点。
+func (m *MockCenter) handleFilePushHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "仅支持 POST"})
+		return
+	}
+	var req mockFileRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求 JSON 无效: " + err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.NodeID) == "" || strings.TrimSpace(req.LocalPath) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "node_id 与 local_path 必填"})
+		return
+	}
+	remote := strings.TrimSpace(req.RemotePath)
+	if remote == "" {
+		remote = filepath.Base(req.LocalPath)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	path, sum, err := m.PushFile(ctx, req.NodeID, req.LocalPath, remote)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"node_id": req.NodeID, "path": path, "sha256": sum})
 }
 
 type demoStep struct {

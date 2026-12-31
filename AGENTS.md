@@ -26,16 +26,17 @@
   - `mod_waster/`：消耗 CPU/内存/磁盘。不传 `--cpu`/`--mem` 时自动增压（内存 ≥62%、CPU ≥50%，周期自校准）；按宿主机 `/proc` 统计，无 cgroup 适配。另从 yml 的 `waster.db.conns` 读取多个数据库连接（mysql/postgres），启动时建库 `oputils`/20 张表/10 万行，之后每随机 5-10 分钟读写一次（`mod_waster/db.go`）。
   - `mod_uploader/`：gin 流式上传服务（`POST /upload`）与流式上传客户端；nginx 反向代理样例在同目录 `nginx_upload.conf`。
   - `mod_sys_scan/`：`sys-scan` 系统扫描（Linux/Windows）：监听业务程序与端口（netstat，Linux 无 netstat 时回退 `/proc/net`）、系统信息、定时任务、开机启动项、nginx/java/tomcat/redis/mysql/postgres/mongo 资源与配置端点分析（含 JAR 拆包、存活 TCP 连接印证）、Linux Docker 容器配置（`docker ps` + `docker inspect` 还原容器配置/端口/挂载/环境变量/Compose 信息，Windows 不采集）、Markdown 报告与按报告“打包资源清单”打 tar.gz。OS 采集用 `scan_linux.go`/`scan_windows.go`、`docker_linux.go`/`docker_windows.go` 构建标签隔离，解析/分析/打包为公共代码便于单测。
-  - `mod_agent/`：`agent` 运维终端代理（wss 主动外连中心，收签名 `cmd`/`plan.update`、动作注册表与本地白名单 `deny_actions`/`allowed_writes`、巡检调度与结果缓存上报、本地 `audit.jsonl`）与 `mock-center` 本地 mock 中心（wss 接入、签名指令/计划下发、`/mock/*` HTTP 联调接口）。协议见 `mod_agent/protocol.schema.json`；WebSocket 库 gorilla/websocket 只在本包使用；`scan.sys` 的 sys-scan 能力由 `cmd/agent.go` 注入避免 `mod_*` 互引。
+  - `mod_agent/`：`agent` 运维终端代理（wss 主动外连中心，收签名 `cmd`/`plan.update`、动作注册表与本地白名单 `deny_actions`/`allowed_writes`、巡检调度与结果缓存上报、本地 `audit.jsonl`）与 `mock-center` 本地 mock 中心（wss 接入、签名指令/计划下发、`/mock/*` HTTP 联调接口）。协议见 `mod_agent/protocol.schema.json`；WebSocket 库 gorilla/websocket 只在本包使用；`scan.sys` 的 sys-scan 能力由 `cmd/agent.go` 注入避免 `mod_*` 互引。文件传输走同一条连接的二进制帧（`fileproto.go` 定帧格式与签名，`transfer.go` 收发状态机，`fileactions.go` 的 `file.list`/`file.pull`/`file.push` 动作），路径受 `file_roots` 与 `allowed_writes.paths` 双重约束。
   - `cmd/code_line.go`：自包含工具（代码行统计）。
 - `common/` 是跨子命令的运维能力层，依赖方向为 `cmd → mod_* → common/* → go-frame/标准库/第三方库`，`common` 不得反向 import `cmd`/`mod_*`：
   - `common/platform`：平台适配（root/管理员判断、当前用户、Linux uid→用户名、Windows 控制台输出解码、PowerShell 执行、Toolhelp 进程名快照）。
   - `common/sysinfo`：主机信息采集、实时内存/CPU 读取与 `ProcessList` 进程摘要（封装 gopsutil/v4，供 sys-scan 报告、waster 增压循环与 agent 共用）。
   - `common/netutil`：netstat/`/proc/net` 的监听端口与连接解析、地址/端口/主机校验、IP 规范化、`ListenPort`/`RemoteConn` 类型。
   - `common/fileutil`：文件名安全、路径包含判断、文件/目录判断、按行拆分。
+  - `common/filepack`：tar.gz 归档打包（`Pack` 落文件、`WriteTarGz` 流式写入），供 sys-scan“打包资源清单”与 agent 目录下载共用。
   - `common/dbutil`：数据库连接配置与校验、MySQL/Postgres DSN、标识符引用与占位符、`Ping` 只读探活（`mod_waster` 的 `DBConn` 是 `dbutil.Conn` 别名）。
   - `common/format`：字节数、百分比、运行时长格式化。
-- 测试位置：`common/netutil/netstat_test.go`（netstat/proc 解析与地址校验）、`common/dbutil/dbutil_test.go`（连接校验与 DSN）、`common/sysinfo/process_test.go`（进程列表）、`mod_sys_scan/*_test.go`（cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）、`mod_waster/db_test.go`（数据库配置解析）、`mod_agent/*_test.go`（签名验签/防重放、本地策略、检查项、调度持久化、协议 schema、agent+mock 中心端到端联调）。
+- 测试位置：`common/netutil/netstat_test.go`（netstat/proc 解析与地址校验）、`common/dbutil/dbutil_test.go`（连接校验与 DSN）、`common/sysinfo/process_test.go`（进程列表）、`common/filepack/filepack_test.go`（归档打包）、`mod_sys_scan/*_test.go`（cron/systemd、配置端点提取与脱敏、nginx/java 分析、docker inspect 解析/容器资源/脱敏、报告与打包）、`mod_waster/waster_test.go`（增压目标计算）、`mod_waster/db_test.go`（数据库配置解析）、`mod_agent/*_test.go`（签名验签/防重放、本地策略、检查项、调度持久化、协议 schema、文件传输帧与收发端到端联调、agent+mock 中心端到端联调）。
 - flag 读取链路：Cobra flag → go-frame 在 Run 前 `viper.BindPFlags` → `configkit.GetString/GetInt("同名flag")`。名字必须一致，默认值也常在 cmd 和 mod 各写一遍：
 
   ```go

@@ -211,6 +211,9 @@ agent:
   allowed_writes:                                   # 为空表示不开放任何写动作
     - action: service.restart
       services: ["nginx.service"]
+    - action: file.push                             # 中心推送文件到终端
+      paths: ["/var/lib/oputils/incoming"]           # 允许写入的路径白名单
+  file_roots: ["/var/log", "/etc/oputils"]          # 文件类动作可访问的根目录；为空表示不开放文件访问
   db_conns:                                         # 仅本地保存凭据，巡检计划按 name 引用
     - name: mysql-order
       driver: mysql                                 # 目前支持 mysql / postgres
@@ -236,8 +239,20 @@ agent:
 | `probe.run` | 只读 | `{"check_id":"http-order-api"}` | 立即执行巡检计划里已定义的检查项，不影响周期状态 |
 | `scan.sys` | 只读 | `{}` | 生成 sys-scan Markdown 报告到 `state_dir/artifacts/`，只返回名称/大小/sha256/路径 |
 | `service.restart` | 写（默认关闭） | `{"service":"nginx.service"}` | 仅 Linux systemd；需本地 `allowed_writes` 白名单 + 指令 `approval_id` |
+| `file.list` | 只读 | `{"path":"/var/log","recursive":false}` | 列目录内容；路径必须落在 `file_roots` 内，递归深度上限 8 层、单次最多 5000 条 |
+| `file.pull` | 只读 | `{"path":"/var/log/nginx","transfer":"<32位hex>"}` | 中心拉取终端上的文件；目录会打成 tar.gz 传输，内容走二进制帧 |
+| `file.push` | 写（默认关闭） | `{"path":"/var/lib/oputils/incoming/a.log","name":"a.log","transfer":"<32位hex>"}` | 中心推送文件到终端；需 `allowed_writes.paths` 白名单 + 指令 `approval_id` |
 
 只读动作默认允许，写动作必须在 `allowed_writes` 中按动作 + 对象白名单显式开启；未知动作、非法参数、非白名单写操作分别返回 `unknown_action`、`invalid`、`denied`，全部指令裁决写入本地 `state_dir/audit.jsonl`。签名错误/重放/过期消息只告警与审计、不执行也不回包。
+
+**文件传输（wss 二进制帧）**：文件类动作只在配置了 `file_roots` 时注册；`file_roots` 为空则终端不提供任何文件访问能力。文件内容不走文本 JSON 消息，而是在同一条 wss 连接上另开**二进制帧**：固定 36 字节帧头（魔数 `OFT1`、版本、帧类型、标志位、序号、16 字节会话 ID、负载长度）+ 负载，分三种帧——头帧（JSON 描述）、数据帧（文件字节，单帧上限约 1MB）、结束帧。
+
+| 方向 | 流程 | 校验 |
+|---|---|---|
+| 中心拉取（终端→中心） | 中心下发 `file.pull`（带 `transfer` 会话 ID）→ 终端按该 ID 发头帧/数据帧/结束帧 → `cmd.result` 只回元数据（名称/大小/sha256/路径），文件内容在二进制帧里 | 终端校验路径在 `file_roots` 内、单文件 ≤2GB；内容按 sha256 校验 |
+| 中心推送（中心→终端） | 中心下发 `file.push`（带 `transfer` 与落地路径）→ 中心按该 ID 发**签名**头帧/数据帧/结束帧 → 终端落地到白名单路径 → `cmd.result` 回落地路径与摘要 | 头帧必须带 Ed25519 签名（验签失败直接拒绝，不落地）；落地路径以指令中已通过本地白名单校验的路径为准，传输头只能提供文件名；大小与 sha256 均需匹配 |
+
+路径安全：所有路径都要落在 `file_roots` 内，越界路径直接拒绝；软链会被解析后再比对，防止用软链绕出范围（Windows 短路径也会归一化）。终端只会接收**已在等待中**的传输会话，中心无法在终端未请求时塞入文件。目录传输统一打成 tar.gz 流式发送，避免逐文件往返。
 
 **巡检计划**：中心通过签名的 `plan.update` 下发全量巡检计划（`plan_version` 必须递增），终端校验后原子写入 `state_dir/plan.json` 并本地调度（带 0~10% 抖动、每次探测独立超时）；结果本地有界缓存（1000 条），按 `report_interval_s` 批量上报，状态翻转（up↔down/degraded）立即以 `state_change` 上报，断网恢复后补报并携带 `dropped` 丢弃计数。检查类型：
 
@@ -297,6 +312,21 @@ curl -X POST http://127.0.0.1:18090/mock/cmd \
 curl -X POST http://127.0.0.1:18090/mock/plan \
   -H 'Content-Type: application/json' \
   -d '{"checks":[{"id":"tcp-local","type":"tcp","interval_s":10,"timeout_s":3,"params":{"host":"127.0.0.1","port":18090}}]}'
+
+## 列出节点上的目录（需终端配置 file_roots）
+curl -X POST http://127.0.0.1:18090/mock/cmd \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id":"web-01","action":"file.list","params":{"path":"/var/log"}}'
+
+## 从节点拉取文件（终端→中心，返回内容与摘要）
+curl -X POST http://127.0.0.1:18090/mock/file/pull \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id":"web-01","path":"/var/log/nginx/access.log"}'
+
+## 把本地文件推送到节点（中心→终端，终端需配置 allowed_writes.paths）
+curl -X POST http://127.0.0.1:18090/mock/file/push \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id":"web-01","local_path":"D:/tmp/a.log","remote_path":"/var/lib/oputils/incoming/a.log"}'
 ```
 
 mock 中心默认内置一条 `sys-basic` system 探活计划（每 10 秒）；`GET /mock/nodes` 返回每节点 hello、最近心跳与最近一次探活上报。
